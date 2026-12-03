@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Emergency SOS</title>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial; background: #1a1a2e; color: white; text-align: center; }
+
+        #header {
+            background: #c0392b;
+            padding: 15px;
+            font-size: 22px;
+            font-weight: bold;
+            letter-spacing: 2px;
+        }
+
+        #phone {
+            padding: 10px;
+            width: 240px;
+            border-radius: 8px;
+            border: none;
+            margin-top: 10px;
+            font-size: 16px;
+        }
+
+        #sos-btn {
+            width: 200px;
+            height: 200px;
+            border-radius: 50%;
+            background: radial-gradient(circle, #ff4444, #cc0000);
+            border: 8px solid #ff6666;
+            color: white;
+            font-size: 36px;
+            font-weight: bold;
+            cursor: pointer;
+            margin: 30px auto;
+            display: block;
+            box-shadow: 0 0 30px #ff0000;
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0% { box-shadow: 0 0 20px #ff0000; }
+            50% { box-shadow: 0 0 50px #ff0000, 0 0 80px #ff4444; }
+            100% { box-shadow: 0 0 20px #ff0000; }
+        }
+
+        #sos-btn:disabled {
+            background: radial-gradient(circle, #888, #555);
+            border-color: #777;
+            box-shadow: none;
+            animation: none;
+            cursor: not-allowed;
+        }
+
+        #status-box {
+            background: #16213e;
+            margin: 10px 20px;
+            padding: 15px;
+            border-radius: 10px;
+            font-size: 18px;
+            display: none;
+        }
+
+        #status-icon { font-size: 40px; margin-bottom: 10px; }
+        #status-text { font-size: 20px; font-weight: bold; color: #00d4ff; }
+        #status-sub { font-size: 14px; color: #aaa; margin-top: 5px; }
+        #distance-text { font-size: 16px; color: #f39c12; margin-top: 8px; }
+        #eta-text { font-size: 16px; color: #2ecc71; margin-top: 5px; }
+
+        #map {
+            height: 35vh;
+            margin: 10px 20px;
+            border-radius: 10px;
+            display: none;
+        }
+
+        #location-text {
+            font-size: 12px;
+            color: #888;
+            margin: 5px;
+        }
+
+        #instruction {
+            font-size: 14px;
+            color: #aaa;
+            margin: 10px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="header">🚨 EMERGENCY DRONE AID</div>
+
+    <p id="instruction">Press SOS to request emergency drone delivery</p>
+
+    <input id="phone" type="tel" inputmode="tel" maxlength="16" required
+           placeholder="Phone number (required)">
+    <p id="phone-hint" style="font-size:13px;color:#f39c12;margin-top:8px;">
+        Enter your phone number to enable the SOS button
+    </p>
+
+    <button id="sos-btn" onclick="sendSOS()" disabled>SOS</button>
+
+    <p id="location-text">Getting your location...</p>
+
+    <div id="status-box">
+        <div id="status-icon">⏳</div>
+        <div id="status-text">Contacting server...</div>
+        <div id="status-sub"></div>
+        <div id="distance-text"></div>
+        <div id="eta-text"></div>
+    </div>
+
+    <div id="map"></div>
+
+    <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+    import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+    import { getFirestore, collection, addDoc, doc, onSnapshot, serverTimestamp }
+      from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+    // PASTE YOUR firebaseConfig VALUES HERE (Project settings > General > Your apps)
+    const firebaseConfig = {
+       apiKey: "AIzaSyBZ4eiwTsF-PhFWkApHRlX2hQbA2uf7wag",
+       authDomain: "dbass-606c6.firebaseapp.com",
+       projectId: "dbass-606c6",
+       storageBucket: "dbass-606c6.firebasestorage.app",
+       messagingSenderId: "677311168024",
+       appId: "1:677311168024:web:4e77727a93ec1e4a578d6d",
+       measurementId: "G-RTSKM79Q31"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    let userLat = null, userLon = null, userAcc = 0;
+    let map = null, droneMarker = null, polyline = null, droneUnsub = null;
+    const $ = id => document.getElementById(id);
+
+    // Phone: optional leading +, then 10 to 15 digits (spaces and dashes are ignored)
+    function cleanPhone() {
+      return ($('phone').value || '').replace(/[\s\-()]/g, '');
+    }
+    function phoneValid() {
+      return /^\+?[0-9]{10,15}$/.test(cleanPhone());
+    }
+    function updateButton() {
+      const ok = phoneValid();
+      $('sos-btn').disabled = !ok;
+      $('phone-hint').style.display = ok ? 'none' : 'block';
+    }
+    $('phone').addEventListener('input', updateButton);
+    $('phone').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && phoneValid() && !$('sos-btn').disabled) {
+        e.preventDefault();
+        window.sendSOS();
+      }
+    });
+    updateButton();
+
+    signInAnonymously(auth).catch(e => console.error("Anonymous sign-in failed", e));
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(pos => {
+        userLat = pos.coords.latitude;
+        userLon = pos.coords.longitude;
+        userAcc = pos.coords.accuracy;
+        $('location-text').innerHTML =
+          '📍 Your location: ' + userLat.toFixed(5) + ', ' + userLon.toFixed(5);
+      }, () => {
+        $('location-text').innerHTML = '⚠️ Could not get location. Please enable GPS.';
+      }, { enableHighAccuracy: true, timeout: 15000 });
+    }
+
+    function show(icon, text, sub) {
+      $('status-box').style.display = 'block';
+      $('status-icon').innerHTML = icon;
+      $('status-text').innerHTML = text;
+      $('status-sub').innerHTML = sub || '';
+    }
+
+    async function sendSOS() {
+      if (!userLat || !userLon) {
+        alert('GPS not ready yet. Please wait and try again.');
+        return;
+      }
+      if (!phoneValid()) {
+        alert('Please enter a valid phone number (10 to 15 digits).');
+        updateButton();
+        return;
+      }
+      const btn = $('sos-btn');
+      btn.disabled = true;
+      btn.innerHTML = '📡';
+      $('phone').disabled = true;
+      show('📡', 'Sending SOS...');
+      try {
+        if (!auth.currentUser) await signInAnonymously(auth);
+        const ref = await addDoc(collection(db, "sos"), {
+          uid: auth.currentUser.uid,
+          lat: userLat,
+          lon: userLon,
+          accuracy: userAcc,
+          phone: cleanPhone(),
+          status: 'pending',
+          createdAt: serverTimestamp()
+        });
+        show('⏳', 'SOS received', 'An operator is verifying your request. Keep your phone nearby.');
+        watchSOS(ref.id, btn);
+      } catch (e) {
+        console.error(e);
+        show('❌', 'Could not send SOS', 'Check your internet connection and try again.');
+        $('phone').disabled = false;
+        btn.innerHTML = 'SOS';
+        updateButton();
+      }
+    }
+    window.sendSOS = sendSOS;
+
+    function watchSOS(id, btn) {
+      onSnapshot(doc(db, "sos", id), snap => {
+        if (!snap.exists()) return;
+        const s = snap.data().status;
+        if (s === 'pending') {
+          show('⏳', 'SOS received', 'An operator is verifying your request.');
+        } else if (s === 'accepted') {
+          show('✅', 'Request accepted', 'Drone is being prepared.');
+          $('map').style.display = 'block';
+          if (!map) initMap();
+          if (!droneUnsub) watchDrone();
+        } else if (s === 'rejected') {
+          show('⚠️', 'Request not accepted', 'Please call local emergency services.');
+          $('phone').disabled = false;
+          btn.innerHTML = 'SOS';
+          updateButton();
+        }
+      });
+    }
+
+    function initMap() {
+      map = L.map('map').setView([userLat, userLon], 15);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap'
+      }).addTo(map);
+      L.marker([userLat, userLon], {
+        icon: L.divIcon({ html: '🏥', iconSize: [30, 30], className: '' })
+      }).addTo(map).bindPopup('Your Location').openPopup();
+      polyline = L.polyline([], { color: 'red', weight: 3 }).addTo(map);
+    }
+
+    function watchDrone() {
+      droneUnsub = onSnapshot(doc(db, "public_status", "drone01"), snap => {
+        if (!snap.exists()) return;
+        const d = snap.data();
+	if (d.location && typeof d.location.latitude === 'number') { d.lat = d.location.latitude; d.lon = d.location.longitude; }
+        const state = d.state;
+        if (state === 'FLYING') show('🚁', 'Drone En Route', '');
+        else if (state === 'LANDING') show('🛬', 'Drone Landing', '');
+        else if (state === 'LANDED') {
+          show('✅', 'Drone Arrived!', 'Aid has been delivered');
+          $('distance-text').innerHTML = '';
+          $('eta-text').innerHTML = '';
+        }
+        else if (state === 'FAILED') show('⚠️', 'Drone problem', 'The operator has been alerted.');
+        else show('🔄', 'Drone preparing...', '');
+
+        if (!d.lat || !d.lon) return;
+        const dist = calcDistance(d.lat, d.lon, userLat, userLon);
+        if (state === 'FLYING' || state === 'LANDING') {
+          $('distance-text').innerHTML = '📏 Distance: ' + dist.toFixed(0) + ' meters away';
+          $('eta-text').innerHTML = '⏱️ ETA: ~' + Math.round(dist / 5) + ' seconds';
+        }
+        if (!droneMarker) {
+          droneMarker = L.marker([d.lat, d.lon], {
+            icon: L.divIcon({ html: '🚁', iconSize: [30, 30], className: '' })
+          }).addTo(map);
+        } else {
+          droneMarker.setLatLng([d.lat, d.lon]);
+        }
+        polyline.addLatLng([d.lat, d.lon]);
+        map.fitBounds([[d.lat, d.lon], [userLat, userLon]]);
+      });
+    }
+
+    function calcDistance(lat1, lon1, lat2, lon2) {
+      const R = 6371000, r = Math.PI / 180;
+      const dLat = (lat2 - lat1) * r, dLon = (lon2 - lon1) * r;
+      const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+    </script>
+</body>
+</html>
