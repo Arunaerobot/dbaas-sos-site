@@ -1,6 +1,6 @@
 # dbaas-sos-site
 
-DBAAS drone SOS prototype, hosted on Firebase Hosting (project `dbass-606c6`).
+DBAAS drone SOS prototype, hosted on Firebase Hosting (project `dbaas-sos`).
 
 - `public/index.html`: public SOS page.
 - `public/operator.html`: operator console. Until the mission is uploaded it uses the Jetson's telemetry (Firestore `status/drone01`). After upload it relies on the RadioMaster Boxer, read over USB in the page (Web Serial, Chrome/Edge, **Connect Boxer**).
