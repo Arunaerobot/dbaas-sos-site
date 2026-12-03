@@ -1,0 +1,19 @@
+name: Deploy to Firebase Hosting
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: dbaas-sos
+          workload_identity_provider: projects/634089178027/locations/global/workloadIdentityPools/github/providers/dbaas-sos-site
+          service_account: github-deployer@dbaas-sos.iam.gserviceaccount.com
+      - run: npx -y firebase-tools@latest deploy --only hosting --project dbaas-sos --non-interactive
