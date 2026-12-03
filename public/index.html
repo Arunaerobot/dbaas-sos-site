@@ -1,122 +1,165 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <title>Emergency SOS</title>
+    <title>Emergency SOS · DBAAS</title>
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#ffffff">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <style>
+        :root {
+            --red: #d92d20; --red-dark: #b42318; --red-soft: #fef3f2;
+            --ink: #101828; --muted: #667085; --line: #e4e7ec; --bg: #f5f6f8;
+            --ok: #079455; --ok-soft: #ecfdf3; --warn: #dc6803; --warn-soft: #fffaeb;
+            --info: #1570ef; --info-soft: #eff8ff;
+        }
         * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: Arial; background: #1a1a2e; color: white; text-align: center; }
-
-        #header {
-            background: #c0392b;
-            padding: 15px;
-            font-size: 22px;
-            font-weight: bold;
-            letter-spacing: 2px;
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background: var(--bg); color: var(--ink); -webkit-font-smoothing: antialiased;
         }
 
+        header {
+            background: #fff; border-bottom: 1px solid var(--line);
+            padding: 14px 20px; display: flex; align-items: center; gap: 12px;
+        }
+        .logo {
+            width: 36px; height: 36px; border-radius: 10px; background: var(--red);
+            display: grid; place-items: center; flex: none;
+        }
+        .brand { font-size: 16px; font-weight: 700; letter-spacing: .2px; }
+        .tag { font-size: 12px; color: var(--muted); margin-top: 1px; }
+
+        main { max-width: 440px; margin: 0 auto; padding: 20px 16px 32px; }
+
+        .card {
+            background: #fff; border: 1px solid var(--line); border-radius: 16px;
+            padding: 20px; box-shadow: 0 1px 2px rgba(16,24,40,.05);
+        }
+        .card + .card { margin-top: 14px; }
+
+        h1 { font-size: 20px; font-weight: 700; }
+        .lead { font-size: 14px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
+
+        label { display: block; font-size: 13px; font-weight: 600; margin: 20px 0 6px; }
         #phone {
-            padding: 10px;
-            width: 240px;
-            border-radius: 8px;
-            border: none;
-            margin-top: 10px;
-            font-size: 16px;
+            width: 100%; padding: 12px 14px; font-size: 16px; color: var(--ink);
+            border: 1px solid #d0d5dd; border-radius: 10px; outline: none; background: #fff;
+            transition: border-color .15s, box-shadow .15s;
         }
+        #phone:focus { border-color: var(--red); box-shadow: 0 0 0 4px rgba(217,45,32,.12); }
+        #phone:disabled { background: #f9fafb; color: var(--muted); }
+        #phone-hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
 
+        .loc {
+            display: flex; align-items: center; gap: 8px; margin-top: 14px;
+            font-size: 13px; color: var(--muted);
+        }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: #98a2b3; flex: none; }
+        .loc.ok .dot { background: var(--ok); }
+        .loc.err .dot { background: var(--red); }
+        .loc.err { color: var(--red-dark); }
+
+        .sos-wrap { display: grid; place-items: center; padding: 28px 0 8px; }
         #sos-btn {
-            width: 200px;
-            height: 200px;
-            border-radius: 50%;
-            background: radial-gradient(circle, #ff4444, #cc0000);
-            border: 8px solid #ff6666;
-            color: white;
-            font-size: 36px;
-            font-weight: bold;
-            cursor: pointer;
-            margin: 30px auto;
-            display: block;
-            box-shadow: 0 0 30px #ff0000;
-            animation: pulse 1.5s infinite;
+            width: 168px; height: 168px; border-radius: 50%; border: 0; cursor: pointer;
+            background: var(--red); color: #fff; font-family: inherit;
+            font-size: 34px; font-weight: 800; letter-spacing: 2px;
+            box-shadow: 0 0 0 10px var(--red-soft), 0 8px 24px rgba(217,45,32,.35);
+            transition: transform .1s, background .15s;
+            animation: ring 2s ease-out infinite;
         }
-
-        @keyframes pulse {
-            0% { box-shadow: 0 0 20px #ff0000; }
-            50% { box-shadow: 0 0 50px #ff0000, 0 0 80px #ff4444; }
-            100% { box-shadow: 0 0 20px #ff0000; }
-        }
-
+        #sos-btn small { display: block; font-size: 12px; font-weight: 600; letter-spacing: .5px; opacity: .9; margin-top: 2px; }
+        #sos-btn:hover { background: var(--red-dark); }
+        #sos-btn:active { transform: scale(.97); }
         #sos-btn:disabled {
-            background: radial-gradient(circle, #888, #555);
-            border-color: #777;
-            box-shadow: none;
-            animation: none;
-            cursor: not-allowed;
+            background: #d0d5dd; color: #fff; cursor: not-allowed; animation: none;
+            box-shadow: 0 0 0 10px #f2f4f7;
+        }
+        @keyframes ring {
+            0%   { box-shadow: 0 0 0 0 rgba(217,45,32,.35), 0 8px 24px rgba(217,45,32,.35); }
+            70%  { box-shadow: 0 0 0 18px rgba(217,45,32,0), 0 8px 24px rgba(217,45,32,.35); }
+            100% { box-shadow: 0 0 0 0 rgba(217,45,32,0), 0 8px 24px rgba(217,45,32,.35); }
         }
 
-        #status-box {
-            background: #16213e;
-            margin: 10px 20px;
-            padding: 15px;
-            border-radius: 10px;
-            font-size: 18px;
-            display: none;
+        #status-box { display: none; gap: 14px; align-items: flex-start; }
+        #status-box.show { display: flex; }
+        #status-icon {
+            width: 40px; height: 40px; border-radius: 50%; flex: none;
+            display: grid; place-items: center; background: var(--info-soft); color: var(--info);
         }
-
-        #status-icon { font-size: 40px; margin-bottom: 10px; }
-        #status-text { font-size: 20px; font-weight: bold; color: #00d4ff; }
-        #status-sub { font-size: 14px; color: #aaa; margin-top: 5px; }
-        #distance-text { font-size: 16px; color: #f39c12; margin-top: 8px; }
-        #eta-text { font-size: 16px; color: #2ecc71; margin-top: 5px; }
-
-        #map {
-            height: 35vh;
-            margin: 10px 20px;
-            border-radius: 10px;
-            display: none;
+        #status-box.ok #status-icon { background: var(--ok-soft); color: var(--ok); }
+        #status-box.warn #status-icon { background: var(--warn-soft); color: var(--warn); }
+        #status-box.err #status-icon { background: var(--red-soft); color: var(--red); }
+        #status-text { font-size: 16px; font-weight: 700; }
+        #status-sub { font-size: 13px; color: var(--muted); margin-top: 3px; line-height: 1.45; }
+        .stats { display: flex; gap: 10px; margin-top: 12px; }
+        .stats:empty { display: none; }
+        .stat { flex: 1; background: #f9fafb; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+        .stat b { display: block; font-size: 16px; }
+        .stat span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+        .spin {
+            width: 18px; height: 18px; border-radius: 50%;
+            border: 2px solid currentColor; border-right-color: transparent;
+            animation: spin .8s linear infinite;
         }
+        @keyframes spin { to { transform: rotate(360deg); } }
 
-        #location-text {
-            font-size: 12px;
-            color: #888;
-            margin: 5px;
-        }
+        #map { height: 300px; border-radius: 12px; display: none; margin-top: 14px; border: 1px solid var(--line); }
 
-        #instruction {
-            font-size: 14px;
-            color: #aaa;
-            margin: 10px;
+        .note {
+            margin-top: 14px; padding: 12px 14px; border-radius: 12px;
+            background: var(--red-soft); color: var(--red-dark); font-size: 13px; line-height: 1.45;
         }
+        .note a { color: var(--red-dark); font-weight: 700; }
+        footer { text-align: center; font-size: 11px; color: #98a2b3; margin-top: 18px; }
     </style>
 </head>
 <body>
 
-    <div id="header">🚨 EMERGENCY DRONE AID</div>
+    <header>
+        <div class="logo">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="#fff" aria-hidden="true">
+                <path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/>
+            </svg>
+        </div>
+        <div>
+            <div class="brand">DBAAS Emergency Aid</div>
+            <div class="tag">Drone-delivered first response</div>
+        </div>
+    </header>
 
-    <p id="instruction">Press SOS to request emergency drone delivery</p>
+    <main>
+        <section class="card">
+            <h1>Request emergency help</h1>
+            <p class="lead">Enter your mobile number and press SOS. An operator will verify your request and dispatch a drone to your location.</p>
 
-    <input id="phone" type="tel" inputmode="tel" maxlength="16" required
-           placeholder="Phone number (required)">
-    <p id="phone-hint" style="font-size:13px;color:#f39c12;margin-top:8px;">
-        Enter your phone number to enable the SOS button
-    </p>
+            <label for="phone">Mobile number</label>
+            <input id="phone" type="tel" inputmode="tel" maxlength="16" required
+                   autocomplete="tel" placeholder="+91 98765 43210">
+            <p id="phone-hint">Enter a valid number (10–15 digits) to enable SOS.</p>
 
-    <button id="sos-btn" onclick="sendSOS()" disabled>SOS</button>
+            <div class="loc" id="loc"><span class="dot"></span><span id="location-text">Getting your location…</span></div>
 
-    <p id="location-text">Getting your location...</p>
+            <div class="sos-wrap">
+                <button id="sos-btn" onclick="sendSOS()" disabled>SOS<small>Request help</small></button>
+            </div>
+        </section>
 
-    <div id="status-box">
-        <div id="status-icon">⏳</div>
-        <div id="status-text">Contacting server...</div>
-        <div id="status-sub"></div>
-        <div id="distance-text"></div>
-        <div id="eta-text"></div>
-    </div>
+        <section class="card" id="status-box" role="status" aria-live="polite">
+            <div id="status-icon"></div>
+            <div style="flex:1;min-width:0">
+                <div id="status-text"></div>
+                <div id="status-sub"></div>
+                <div class="stats" id="stats"></div>
+                <div id="map"></div>
+            </div>
+        </section>
 
-    <div id="map"></div>
+        <p class="note">In a life-threatening emergency, also call <a href="tel:112">112</a>.</p>
+        <footer>Aerobot Research and Innovative Engineering Solutions LLP</footer>
+    </main>
 
     <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
@@ -124,7 +167,6 @@
     import { getFirestore, collection, addDoc, doc, onSnapshot, serverTimestamp }
       from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
-    // PASTE YOUR firebaseConfig VALUES HERE (Project settings > General > Your apps)
     const firebaseConfig = {
        apiKey: "AIzaSyBcWfSw2RT_w1drNjtDkX7t06i-MrR8NZk",
        authDomain: "dbaas-sos.firebaseapp.com",
@@ -141,6 +183,17 @@
     let userLat = null, userLon = null, userAcc = 0;
     let map = null, droneMarker = null, polyline = null, droneUnsub = null;
     const $ = id => document.getElementById(id);
+    const SOS_LABEL = 'SOS<small>Request help</small>';
+
+    const svg = d => '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
+    const ICON = {
+      wait: '<span class="spin"></span>',
+      ok:   svg('<path d="M5 12l5 5L20 7"/>'),
+      warn: svg('<path d="M12 8v5M12 17h.01"/>'),
+      err:  svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+      fly:  svg('<path d="M5 12h14M13 6l6 6-6 6"/>'),
+    };
+    const TONE = { wait: 'info', fly: 'info', ok: 'ok', warn: 'warn', err: 'err' };
 
     // Phone: optional leading +, then 10 to 15 digits (spaces and dashes are ignored)
     function cleanPhone() {
@@ -165,40 +218,51 @@
 
     signInAnonymously(auth).catch(e => console.error("Anonymous sign-in failed", e));
 
+    function setLoc(cls, text) {
+      $('loc').className = 'loc ' + cls;
+      $('location-text').textContent = text;
+    }
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(pos => {
         userLat = pos.coords.latitude;
         userLon = pos.coords.longitude;
         userAcc = pos.coords.accuracy;
-        $('location-text').innerHTML =
-          '📍 Your location: ' + userLat.toFixed(5) + ', ' + userLon.toFixed(5);
+        setLoc('ok', 'Location acquired · ' + userLat.toFixed(5) + ', ' + userLon.toFixed(5) +
+          ' (±' + Math.round(userAcc) + ' m)');
       }, () => {
-        $('location-text').innerHTML = '⚠️ Could not get location. Please enable GPS.';
+        setLoc('err', 'Location unavailable. Please turn on GPS / location access.');
       }, { enableHighAccuracy: true, timeout: 15000 });
+    } else {
+      setLoc('err', 'This browser cannot share your location.');
     }
 
-    function show(icon, text, sub) {
-      $('status-box').style.display = 'block';
-      $('status-icon').innerHTML = icon;
-      $('status-text').innerHTML = text;
-      $('status-sub').innerHTML = sub || '';
+    function show(kind, text, sub) {
+      $('status-box').className = 'card show ' + TONE[kind];
+      $('status-icon').innerHTML = ICON[kind];
+      $('status-text').textContent = text;
+      $('status-sub').textContent = sub || '';
+    }
+    function stats(dist, eta) {
+      $('stats').innerHTML = dist == null ? '' :
+        '<div class="stat"><span>Distance</span><b>' + dist + '</b></div>' +
+        '<div class="stat"><span>ETA</span><b>' + eta + '</b></div>';
     }
 
     async function sendSOS() {
       if (!userLat || !userLon) {
-        alert('GPS not ready yet. Please wait and try again.');
+        show('warn', 'Waiting for your location', 'Allow location access, wait a few seconds, then press SOS again.');
         return;
       }
       if (!phoneValid()) {
-        alert('Please enter a valid phone number (10 to 15 digits).');
+        show('warn', 'Check your phone number', 'Enter 10 to 15 digits.');
         updateButton();
         return;
       }
       const btn = $('sos-btn');
       btn.disabled = true;
-      btn.innerHTML = '📡';
+      btn.innerHTML = 'Sending…';
       $('phone').disabled = true;
-      show('📡', 'Sending SOS...');
+      show('wait', 'Sending SOS…');
       try {
         if (!auth.currentUser) await signInAnonymously(auth);
         const ref = await addDoc(collection(db, "sos"), {
@@ -210,13 +274,14 @@
           status: 'pending',
           createdAt: serverTimestamp()
         });
-        show('⏳', 'SOS received', 'An operator is verifying your request. Keep your phone nearby.');
+        btn.innerHTML = 'Sent';
+        show('wait', 'SOS received', 'An operator is verifying your request. Keep your phone nearby.');
         watchSOS(ref.id, btn);
       } catch (e) {
         console.error(e);
-        show('❌', 'Could not send SOS', 'Check your internet connection and try again.');
+        show('err', 'Could not send SOS', 'Check your internet connection and try again.');
         $('phone').disabled = false;
-        btn.innerHTML = 'SOS';
+        btn.innerHTML = SOS_LABEL;
         updateButton();
       }
     }
@@ -227,16 +292,16 @@
         if (!snap.exists()) return;
         const s = snap.data().status;
         if (s === 'pending') {
-          show('⏳', 'SOS received', 'An operator is verifying your request.');
+          show('wait', 'SOS received', 'An operator is verifying your request. Keep your phone nearby.');
         } else if (s === 'accepted') {
-          show('✅', 'Request accepted', 'Drone is being prepared.');
+          show('ok', 'Request accepted', 'A drone is being prepared.');
           $('map').style.display = 'block';
           if (!map) initMap();
           if (!droneUnsub) watchDrone();
         } else if (s === 'rejected') {
-          show('⚠️', 'Request not accepted', 'Please call local emergency services.');
+          show('warn', 'Request not accepted', 'Please call local emergency services on 112.');
           $('phone').disabled = false;
-          btn.innerHTML = 'SOS';
+          btn.innerHTML = SOS_LABEL;
           updateButton();
         }
       });
@@ -247,43 +312,43 @@
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '© OpenStreetMap'
       }).addTo(map);
-      L.marker([userLat, userLon], {
-        icon: L.divIcon({ html: '🏥', iconSize: [30, 30], className: '' })
-      }).addTo(map).bindPopup('Your Location').openPopup();
-      polyline = L.polyline([], { color: 'red', weight: 3 }).addTo(map);
+      L.circleMarker([userLat, userLon], {
+        radius: 8, color: '#fff', weight: 3, fillColor: '#1570ef', fillOpacity: 1
+      }).addTo(map).bindTooltip('You', { permanent: true, direction: 'top', offset: [0, -8] });
+      polyline = L.polyline([], { color: '#d92d20', weight: 3, dashArray: '6 6' }).addTo(map);
     }
 
     function watchDrone() {
       droneUnsub = onSnapshot(doc(db, "public_status", "drone01"), snap => {
         if (!snap.exists()) return;
         const d = snap.data();
-	if (d.location && typeof d.location.latitude === 'number') { d.lat = d.location.latitude; d.lon = d.location.longitude; }
+        if (d.location && typeof d.location.latitude === 'number') { d.lat = d.location.latitude; d.lon = d.location.longitude; }
         const state = d.state;
-        if (state === 'FLYING') show('🚁', 'Drone En Route', '');
-        else if (state === 'LANDING') show('🛬', 'Drone Landing', '');
+        if (state === 'FLYING') show('fly', 'Drone en route', 'Stay where you are and keep the area clear.');
+        else if (state === 'LANDING') show('fly', 'Drone landing', 'Stand at least 10 m away until the propellers stop.');
         else if (state === 'LANDED') {
-          show('✅', 'Drone Arrived!', 'Aid has been delivered');
-          $('distance-text').innerHTML = '';
-          $('eta-text').innerHTML = '';
+          show('ok', 'Drone has arrived', 'Aid has been delivered.');
+          stats(null);
         }
-        else if (state === 'FAILED') show('⚠️', 'Drone problem', 'The operator has been alerted.');
-        else show('🔄', 'Drone preparing...', '');
+        else if (state === 'FAILED') show('err', 'Drone problem', 'The operator has been alerted. Please call 112.');
+        else show('wait', 'Preparing drone…', 'Your request is accepted. Launch will start shortly.');
 
         if (!d.lat || !d.lon) return;
         const dist = calcDistance(d.lat, d.lon, userLat, userLon);
         if (state === 'FLYING' || state === 'LANDING') {
-          $('distance-text').innerHTML = '📏 Distance: ' + dist.toFixed(0) + ' meters away';
-          $('eta-text').innerHTML = '⏱️ ETA: ~' + Math.round(dist / 5) + ' seconds';
+          const s = Math.round(dist / 5);
+          stats(dist >= 1000 ? (dist / 1000).toFixed(1) + ' km' : dist.toFixed(0) + ' m',
+                s >= 90 ? '~' + Math.round(s / 60) + ' min' : '~' + s + ' s');
         }
         if (!droneMarker) {
-          droneMarker = L.marker([d.lat, d.lon], {
-            icon: L.divIcon({ html: '🚁', iconSize: [30, 30], className: '' })
-          }).addTo(map);
+          droneMarker = L.circleMarker([d.lat, d.lon], {
+            radius: 8, color: '#fff', weight: 3, fillColor: '#d92d20', fillOpacity: 1
+          }).addTo(map).bindTooltip('Drone', { permanent: true, direction: 'top', offset: [0, -8] });
         } else {
           droneMarker.setLatLng([d.lat, d.lon]);
         }
         polyline.addLatLng([d.lat, d.lon]);
-        map.fitBounds([[d.lat, d.lon], [userLat, userLon]]);
+        map.fitBounds([[d.lat, d.lon], [userLat, userLon]], { padding: [30, 30] });
       });
     }
 
