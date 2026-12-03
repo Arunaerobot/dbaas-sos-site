@@ -1,0 +1,8 @@
+# never commit credentials
+drone.env
+*.env
+!*.env.example
+*service-account*.json
+*-firebase-adminsdk-*.json
+.firebase/
+node_modules/
