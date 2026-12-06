@@ -108,7 +108,7 @@
         }
         @keyframes spin { to { transform: rotate(360deg); } }
 
-        #pick-map { height: 220px; border-radius: 12px; display: none; margin-top: 12px; border: 1px solid var(--line); }
+        #pick-map { height: 280px; border-radius: 12px; display: none; margin-top: 12px; border: 1px solid var(--line); }
         .pin { background: var(--red); border: 3px solid #fff; border-radius: 50%; box-shadow: 0 1px 6px rgba(0,0,0,.45); }
         #pick-hint { display: none; font-size: 12px; color: var(--muted); margin-top: 6px; }
         #pick-hint a { color: var(--info); cursor: pointer; }
@@ -245,13 +245,24 @@
     let geoWatch = null, fixTime = 0;
     let pickMap = null, pin = null, accCircle = null, pinned = false;
 
+    // Esri World Imagery + road/place labels. Free (non-revenue, <1M tiles/month, attribution shown).
+    // ponytail: public tile address; switch to an ArcGIS developer-key URL before commercial use.
+    const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+    function addSat(m) {
+      const o = { maxNativeZoom: 19, maxZoom: 20 };
+      L.tileLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', { ...o,
+        attribution: 'Powered by Esri · Esri, Maxar, Earthstar Geographics, GIS User Community' }).addTo(m);
+      L.tileLayer(ESRI + 'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', o).addTo(m);
+      L.tileLayer(ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', o).addTo(m);
+    }
+
     function showPin() {
       if (!pickMap) {
         $('pick-map').style.display = 'block';
         $('pick-hint').style.display = 'block';
-        pickMap = L.map('pick-map').setView([userLat, userLon], 17);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(pickMap);
-        accCircle = L.circle([userLat, userLon], { radius: userAcc, color: '#1570ef', weight: 1, fillOpacity: .08 }).addTo(pickMap);
+        pickMap = L.map('pick-map').setView([userLat, userLon], 18);
+        addSat(pickMap);
+        accCircle = L.circle([userLat, userLon], { radius: userAcc, color: '#fff', weight: 2, dashArray: '4 4', fillColor: '#1570ef', fillOpacity: .12 }).addTo(pickMap);
         pin = L.marker([userLat, userLon], { draggable: true,
           icon: L.divIcon({ className: 'pin', iconSize: [24, 24] }) }).addTo(pickMap);
         pin.on('dragend', () => setPin(pin.getLatLng()));
@@ -390,9 +401,7 @@
 
     function initMap() {
       map = L.map('map').setView([userLat, userLon], 15);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '© OpenStreetMap'
-      }).addTo(map);
+      addSat(map);
       L.circleMarker([userLat, userLon], {
         radius: 8, color: '#fff', weight: 3, fillColor: '#1570ef', fillOpacity: 1
       }).addTo(map).bindTooltip('You', { permanent: true, direction: 'top', offset: [0, -8] });

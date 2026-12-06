@@ -168,7 +168,6 @@ const BENCH_MODE=true;               // true: drone telemetry checks warn but do
 const MISSION_TTL_MIN=10;
 const FLIGHT_WINDOW_MIN=60;          // after an upload, Jetson loss counts as "in flight" (expected) for this long
 const ELRS_STALE_S=5;                // controller telemetry older than this (s) = lost. Needs Chrome/Edge and the page on http://localhost or https
-const CARTO_KEY="";                  // free key from carto.com/basemaps/apikey. Empty = OpenStreetMap tiles (need the page served over http/https, e.g. Firebase Hosting)
 // ====================
 
 const auth=getAuth(initializeApp(firebaseConfig)), db=getFirestore();
@@ -436,10 +435,14 @@ onAuthStateChanged(auth,user=>{ const u=user&&!user.isAnonymous?user:null;
 function initMap(){
   if(map){setTimeout(()=>map.invalidateSize(),0);return;}
   map=L.map("map").setView([HOME.lat,HOME.lon],14);
-  L.tileLayer(CARTO_KEY?`https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${CARTO_KEY}`:"https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    {maxZoom:19,attribution:CARTO_KEY?"© OpenStreetMap contributors © CARTO":"© OpenStreetMap contributors"}).addTo(map);
-  circle=L.circle([HOME.lat,HOME.lon],{radius:RADIUS_M,color:"#1d4ed8",weight:1.5,dashArray:"6 6",fillOpacity:.04});
-  link=L.polyline([],{color:"#475569",weight:2,dashArray:"4 6"});
+  // Esri World Imagery + road/place labels (free: non-revenue, <1M tiles/month, attribution shown).
+  // ponytail: public tile address; switch to an ArcGIS developer-key URL before commercial use.
+  const E="https://server.arcgisonline.com/ArcGIS/rest/services/",o={maxNativeZoom:19,maxZoom:20};
+  L.tileLayer(E+"World_Imagery/MapServer/tile/{z}/{y}/{x}",{...o,attribution:"Powered by Esri · Esri, Maxar, Earthstar Geographics, GIS User Community"}).addTo(map);
+  L.tileLayer(E+"Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}",o).addTo(map);
+  L.tileLayer(E+"Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",o).addTo(map);
+  circle=L.circle([HOME.lat,HOME.lon],{radius:RADIUS_M,color:"#fff",weight:2,dashArray:"6 6",fillColor:"#1d4ed8",fillOpacity:.08});
+  link=L.polyline([],{color:"#fff",weight:2.5,dashArray:"4 6"});
   mk.sos=L.circleMarker([HOME.lat,HOME.lon],{radius:8,color:"#fff",weight:2,fillColor:"#dc2626",fillOpacity:1}).bindTooltip("A · SOS",{permanent:true,direction:"top",offset:[0,-8]});
   mk.drone=L.circleMarker([HOME.lat,HOME.lon],{radius:8,color:"#fff",weight:2,fillColor:"#1d4ed8",fillOpacity:1}).bindTooltip("B · Drone",{permanent:true,direction:"top",offset:[0,-8]});
   mk.elrs=L.circleMarker([HOME.lat,HOME.lon],{radius:7,color:"#fff",weight:2,fillColor:"#059669",fillOpacity:1}).bindTooltip("C · Controller (ELRS)",{permanent:true,direction:"bottom",offset:[0,8]});
