@@ -296,7 +296,7 @@ function renderPoints(s,p,age,live){
     if(has)t.append(mapLink(lat,lon));
     return t;};
   const g=el("div","pts");
-  g.append(tile("pa","A","SOS location",s.lat,s.lon,isNum(s.accuracy)?`Phone GPS ±${Math.round(s.accuracy)} m`:"Phone accuracy unknown"),
+  g.append(tile("pa","A","SOS location",s.lat,s.lon,s.pinned?`Pinned on map by user${isNum(s.accuracy)?` (GPS ±${Math.round(s.accuracy)} m)`:""}`:isNum(s.accuracy)?`Phone GPS ±${Math.round(s.accuracy)} m`:"Phone accuracy unknown"),
            tile("pb","B","Drone position",p&&p.lat,p&&p.lon,
              tel?`Fix ${tel.gps_fix??"?"} · ${tel.sats??"?"} sats · ${isFinite(age)?Math.round(age)+" s ago":"time unknown"}${live?"":" · NOT LIVE"}`:"No telemetry from the Jetson"));
   const d=p&&isNum(s.lat)&&isNum(s.lon)?dist(p.lat,p.lon,s.lat,s.lon):NaN, ok=live&&isFinite(d)&&d<=RADIUS_M;
