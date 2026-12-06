@@ -60,6 +60,8 @@
         .loc.ok .dot { background: var(--ok); }
         .loc.err .dot { background: var(--red); }
         .loc.err { color: var(--red-dark); }
+        .loc.warn .dot { background: var(--warn); }
+        .loc.warn { color: var(--warn); }
 
         .sos-wrap { display: grid; place-items: center; padding: 28px 0 8px; }
         #sos-btn {
@@ -106,6 +108,10 @@
         }
         @keyframes spin { to { transform: rotate(360deg); } }
 
+        #pick-map { height: 220px; border-radius: 12px; display: none; margin-top: 12px; border: 1px solid var(--line); }
+        .pin { background: var(--red); border: 3px solid #fff; border-radius: 50%; box-shadow: 0 1px 6px rgba(0,0,0,.45); }
+        #pick-hint { display: none; font-size: 12px; color: var(--muted); margin-top: 6px; }
+        #pick-hint a { color: var(--info); cursor: pointer; }
         #map { height: 300px; border-radius: 12px; display: none; margin-top: 14px; border: 1px solid var(--line); }
 
         .note {
@@ -145,6 +151,8 @@
             <p id="phone-hint">Enter a valid number (10–15 digits) to enable SOS.</p>
 
             <div class="loc" id="loc"><span class="dot"></span><span id="location-text">Getting your location…</span></div>
+            <div id="pick-map"></div>
+            <p id="pick-hint">Not exact? Drag the pin or tap the map where you are. <a id="pick-reset" hidden>Use GPS again</a></p>
 
             <div class="sos-wrap">
                 <button id="sos-btn" onclick="sendSOS()" disabled>SOS<small>Request help</small></button>
@@ -232,16 +240,60 @@
       $('loc').className = 'loc ' + cls;
       $('location-text').textContent = text;
     }
+    // Keep watching GPS and keep the most accurate fix (the first fix is often Wi-Fi/cell, 100+ m off).
+    const GOOD_ACC_M = 20, PIN_MAX_M = 1000;
+    let geoWatch = null, fixTime = 0;
+    let pickMap = null, pin = null, accCircle = null, pinned = false;
+
+    function showPin() {
+      if (!pickMap) {
+        $('pick-map').style.display = 'block';
+        $('pick-hint').style.display = 'block';
+        pickMap = L.map('pick-map').setView([userLat, userLon], 17);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(pickMap);
+        accCircle = L.circle([userLat, userLon], { radius: userAcc, color: '#1570ef', weight: 1, fillOpacity: .08 }).addTo(pickMap);
+        pin = L.marker([userLat, userLon], { draggable: true,
+          icon: L.divIcon({ className: 'pin', iconSize: [24, 24] }) }).addTo(pickMap);
+        pin.on('dragend', () => setPin(pin.getLatLng()));
+        pickMap.on('click', e => setPin(e.latlng));
+      }
+      accCircle.setLatLng([userLat, userLon]).setRadius(userAcc);
+      if (!pinned) pin.setLatLng([userLat, userLon]);
+    }
+    // ponytail: pin limited to 1 km from the GPS fix; operator still checks the drone radius.
+    function setPin(ll) {
+      const d = calcDistance(ll.lat, ll.lng, userLat, userLon);
+      if (d > PIN_MAX_M) {
+        pin.setLatLng(pinned ? pin.getLatLng() : [userLat, userLon]);
+        setLoc('warn', 'Pin must be within 1 km of your GPS position.');
+        return;
+      }
+      pinned = true;
+      pin.setLatLng(ll);
+      $('pick-reset').hidden = false;
+      setLoc('ok', 'Pin set · ' + ll.lat.toFixed(5) + ', ' + ll.lng.toFixed(5) + ' (' + Math.round(d) + ' m from GPS)');
+    }
+    $('pick-reset').addEventListener('click', () => {
+      pinned = false;
+      $('pick-reset').hidden = true;
+      pin.setLatLng([userLat, userLon]);
+      setLoc(userAcc <= GOOD_ACC_M ? 'ok' : 'warn', 'Using GPS · ±' + Math.round(userAcc) + ' m');
+    });
     if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(pos => {
-        userLat = pos.coords.latitude;
-        userLon = pos.coords.longitude;
-        userAcc = pos.coords.accuracy;
-        setLoc('ok', 'Location acquired · ' + userLat.toFixed(5) + ', ' + userLon.toFixed(5) +
-          ' (±' + Math.round(userAcc) + ' m)');
+      geoWatch = navigator.geolocation.watchPosition(pos => {
+        const c = pos.coords;
+        // take it if more accurate, or if our fix is >30 s old (the person may have moved)
+        if (userLat === null || c.accuracy <= userAcc || Date.now() - fixTime > 30000) {
+          userLat = c.latitude; userLon = c.longitude; userAcc = c.accuracy; fixTime = Date.now();
+        }
+        showPin();
+        if (pinned) return;
+        const acc = Math.round(userAcc), where = userLat.toFixed(5) + ', ' + userLon.toFixed(5);
+        if (userAcc <= GOOD_ACC_M) setLoc('ok', 'Location acquired · ' + where + ' (±' + acc + ' m)');
+        else setLoc('warn', 'Improving location… ±' + acc + ' m. Step outside, away from buildings.');
       }, () => {
-        setLoc('err', 'Location unavailable. Please turn on GPS / location access.');
-      }, { enableHighAccuracy: true, timeout: 15000 });
+        setLoc('err', 'Location unavailable. Turn on GPS and allow "Precise" location for this site.');
+      }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
     } else {
       setLoc('err', 'This browser cannot share your location.');
     }
@@ -268,6 +320,9 @@
         updateButton();
         return;
       }
+      if (!pinned && userAcc > 50 && !confirm('Your location is only accurate to ±' + Math.round(userAcc) + ' m. The drone may land away from you. Send anyway?')) return;
+      const p = pinned ? pin.getLatLng() : null;
+      const sendLat = p ? p.lat : userLat, sendLon = p ? p.lng : userLon;
       const btn = $('sos-btn');
       btn.disabled = true;
       btn.innerHTML = 'Sending…';
@@ -277,14 +332,18 @@
         if (!auth.currentUser) await signInAnonymously(auth);
         const ref = await addDoc(collection(db, "sos"), {
           uid: auth.currentUser.uid,
-          lat: userLat,
-          lon: userLon,
+          lat: sendLat,
+          lon: sendLon,
           accuracy: userAcc,
+          pinned: pinned,
           phone: cleanPhone(),
           status: 'pending',
           createdAt: serverTimestamp()
         });
         btn.innerHTML = 'Sent';
+        if (geoWatch !== null) navigator.geolocation.clearWatch(geoWatch);
+        userLat = sendLat; userLon = sendLon;  // tracking map shows the point that was sent
+        if (pin) { pin.dragging.disable(); pickMap.off('click'); }
         show('wait', 'SOS received', 'An operator is verifying your request. Keep your phone nearby.');
         watchSOS(ref.id, btn);
       } catch (e) {
