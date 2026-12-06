@@ -199,7 +199,7 @@
 
     let userLat = null, userLon = null, userAcc = 0;
     let map = null, droneMarker = null, polyline = null, droneUnsub = null;
-    let sosId = null, sosData = null, lastDrone = null;
+    let sosId = null, sosData = null, lastDrone = null, lastTrack = null;
     const $ = id => document.getElementById(id);
     const SOS_LABEL = 'SOS<small>Request help</small>';
 
@@ -409,18 +409,29 @@
     }
 
     function watchDrone() {
+      // State (FLYING, LANDED...) comes from the Jetson.
       droneUnsub = onSnapshot(doc(db, "public_status", "drone01"), snap => {
-        if (!snap.exists()) return;
-        lastDrone = snap.data();
+        lastDrone = snap.exists() ? snap.data() : null;
+        renderDrone();
+      });
+      // Position comes from the operator's controller (ELRS) telemetry; the Jetson is offline in flight.
+      onSnapshot(doc(db, "public_track", "drone01"), snap => {
+        lastTrack = snap.exists() ? snap.data() : null;
         renderDrone();
       });
     }
 
-    function renderDrone() {
+    // Controller position if updated in the last 30 s, else the Jetson GPS (only while the Jetson is online).
+    function dronePos() {
+      const t = lastTrack;
+      if (t && typeof t.lat === 'number' && t.updatedAt && Date.now() - t.updatedAt.toMillis() < 30000) return t;
       const d = lastDrone;
-      if (!d || !map) return;
-      if (d.location && typeof d.location.latitude === 'number') { d.lat = d.location.latitude; d.lon = d.location.longitude; }
-      const state = d.state;
+      return d && typeof d.lat === 'number' ? d : null;
+    }
+
+    function renderDrone() {
+      if (!map) return;
+      const state = lastDrone && lastDrone.state, pos = dronePos();
       const back = sosData && sosData.returnAuthorized === true;
       const confirmed = sosData && sosData.userConfirmed === true;
       $('done-btn').style.display = 'none';
@@ -440,8 +451,8 @@
       else if (state === 'FAILED') show('err', 'Drone problem', 'The operator has been alerted. Please call 112.');
       else show('wait', 'Preparing drone…', 'Your request is accepted. Launch will start shortly.');
 
-      if (showStats && userLat !== null && d.lat && d.lon) {
-        const dist = calcDistance(d.lat, d.lon, userLat, userLon);
+      if (showStats && userLat !== null && pos) {
+        const dist = calcDistance(pos.lat, pos.lon, userLat, userLon);
         const sec = Math.round(dist / 5);
         stats(dist >= 1000 ? (dist / 1000).toFixed(1) + ' km' : dist.toFixed(0) + ' m',
               sec >= 90 ? '~' + Math.round(sec / 60) + ' min' : '~' + sec + ' s');
@@ -449,16 +460,16 @@
         stats(null);
       }
 
-      if (!d.lat || !d.lon) return;
+      if (!pos) return;
       if (!droneMarker) {
-        droneMarker = L.circleMarker([d.lat, d.lon], {
+        droneMarker = L.circleMarker([pos.lat, pos.lon], {
           radius: 8, color: '#fff', weight: 3, fillColor: '#d92d20', fillOpacity: 1
         }).addTo(map).bindTooltip('Drone', { permanent: true, direction: 'top', offset: [0, -8] });
       } else {
-        droneMarker.setLatLng([d.lat, d.lon]);
+        droneMarker.setLatLng([pos.lat, pos.lon]);
       }
-      polyline.addLatLng([d.lat, d.lon]);
-      map.fitBounds([[d.lat, d.lon], [userLat, userLon]], { padding: [30, 30] });
+      polyline.addLatLng([pos.lat, pos.lon]);
+      map.fitBounds([[pos.lat, pos.lon], [userLat, userLon]], { padding: [30, 30] });
     }
 
     function calcDistance(lat1, lon1, lat2, lon2) {

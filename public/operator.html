@@ -152,7 +152,7 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 360px;gap:16px;paddi
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,signInWithEmailAndPassword,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {getFirestore,collection,query,orderBy,limit,onSnapshot,doc,writeBatch,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {getFirestore,collection,query,orderBy,limit,onSnapshot,doc,setDoc,writeBatch,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 // ===== SETTINGS =====
 const firebaseConfig={
@@ -218,11 +218,15 @@ async function boxerRead(port){
     try{for(;;){const{value,done}=await rd.read();if(done)break;
       for(const b of value)buf.push(b);
       for(const[t,v]of crsfFrames(buf)){const d=crsfDecode(t,v);if(!d)continue;
-        elrs=Object.assign(elrs||{},d);if(t===0x02)elrs.t=Date.now()/1000;}}}   // age = time since last GPS frame
+        elrs=Object.assign(elrs||{},d);if(t===0x02){elrs.t=Date.now()/1000;pushTrack();}}}}   // age = time since last GPS frame
     catch(e){boxerMsg="Boxer disconnected ("+e.message+")";}
     finally{rd.releaseLock();}}
   try{await port.close();}catch(e){}
   boxerPort=null;render();}
+// Publish the controller GPS for the SOS page's live tracking (the Jetson is offline in flight). Max one write / 2 s.
+let lastPush=0;
+function pushTrack(){const p=epos();if(!p||!auth.currentUser||Date.now()-lastPush<2000)return;lastPush=Date.now();
+  setDoc(doc(db,"public_track","drone01"),{lat:p.lat,lon:p.lon,updatedAt:serverTimestamp()}).catch(e=>{boxerMsg="Can't publish controller position: "+e.code;});}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
 function mapLink(lat,lon){const a=el("a","maplink","Open in Google Maps ↗");a.href=`https://www.google.com/maps?q=${lat},${lon}`;a.target="_blank";a.rel="noopener";return a;}
 function kv(box,rows){const g=el("div","kv");rows.forEach(([k,v])=>g.append(el("div","k",k),el("div","v",v==null||v===""?"—":String(v))));box.append(g);}
