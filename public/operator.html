@@ -123,6 +123,15 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 360px;gap:16px;paddi
      <div id="hint" class="hint"></div><div id="msg"></div>
     </div>
    </div>
+   <div class="card" id="returnCard" style="display:none">
+    <div class="card-h"><h2>Return to base</h2><span id="retBadge" class="badge b-mute">—</span></div>
+    <div class="card-b">
+     <div id="retChk"></div>
+     <label class="muted small" style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" id="areaClear"> Area is clear of people and obstacles</label>
+     <div class="actions"><button id="retBtn" disabled>Authorise return to base (RTL)</button></div>
+     <div id="retMsg" class="hint"></div>
+    </div>
+   </div>
    <div class="card">
     <div class="card-h"><h2>Mission acknowledgement</h2><span id="ackBadge" class="badge b-mute">Idle</span></div>
     <div class="card-b" id="missionAck"></div>
@@ -257,7 +266,7 @@ function renderList(p,live){
   sos.forEach(s=>{
     const d=el("div","req"+(sel===s.id?" sel":"")), top=el("div","req-top"), ms=tsMs(s.createdAt);
     top.append(el("span","badge "+(STATUS_CLS[s.status]||"b-mute"),String(s.status||"unknown")),
-               el("span","muted small",ms?new Date(ms).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"—"));
+               el("span","muted small",ms?new Date(ms).toLocaleString([],{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"—"));
     const hasA=isNum(s.lat)&&isNum(s.lon);
     d.append(top,el("div","req-phone",s.phone||"(no phone)"),
       el("div","muted small mono",hasA?fmt(s.lat,s.lon)+(p&&live?` · ${Math.round(dist(p.lat,p.lon,s.lat,s.lon))} m`:""):"no location"));
@@ -313,6 +322,44 @@ function renderChecks(s){
     :BENCH_MODE?"Bench mode: drone checks are warnings only.":"All checks passed.";
 }
 
+let retFor=null, retErr="";
+function renderReturn(s,p,live){
+  const card=$("returnCard");
+  const show=!!s&&s.userConfirmed===true&&s.status==="accepted";
+  card.style.display=show?"":"none";
+  if(!show)return;
+  if(retFor!==s.id){retFor=s.id;retErr="";$("areaClear").checked=false;}
+  const sent=s.returnAuthorized===true, st=String(tel&&tel.state||"");
+  const d=p&&isNum(s.lat)&&isNum(s.lon)?dist(p.lat,p.lon,s.lat,s.lon):NaN;
+  const c=[
+    ["User has confirmed mission done",true],
+    [`Battery ≥ ${MIN_BATTERY}% (${tel&&isNum(tel.battery_pct)?tel.battery_pct+"%":"?"})`,!!tel&&isNum(tel.battery_pct)&&tel.battery_pct>=MIN_BATTERY],
+    ["Drone at the delivery point (≤ 15 m)",!!live&&isFinite(d)&&d<=15],
+    ["Area clear (tick below)",$("areaClear").checked]];
+  const chk=$("retChk");chk.textContent="";
+  c.forEach(([t,ok])=>{const r=el("div","ck "+(ok?"ok":"bad"));r.append(el("span","ck-ic",ok?"✓":"✕"),el("span","ck-t",t));chk.append(r);});
+  let badge="Ready",cls="b-warn";
+  if(sent){
+    if(st==="RETURNING"){badge="Returning";cls="b-info";}
+    else if(st==="IDLE"){badge="Landed at base";cls="b-ok";}
+    else if(st==="FAILED"){badge="Failed";cls="b-bad";}
+    else{badge="Waiting for drone";cls="b-info";}
+  }
+  $("retBadge").className="badge "+cls;$("retBadge").textContent=badge;
+  const allOk=c.every(x=>x[1]);
+  $("retBtn").disabled=sent||!allOk;
+  $("retMsg").className=retErr?"t-bad":"hint";
+  $("retMsg").textContent=retErr||(sent?`Return sent ${when(s.returnAuthorizedAt)}.`:allOk?"":"Complete every check before authorising.");
+}
+async function authoriseReturn(s){
+  if(!confirm("Send the drone back to base now? It will fly RTL to its home point."))return;
+  try{
+    const b=writeBatch(db);
+    b.set(doc(db,"missions","drone01"),{type:"RTL",mission_id:"m_"+Date.now(),sos_id:s.id,expires:new Date(Date.now()+MISSION_TTL_MIN*60000).toISOString().replace(/\.\d+Z$/,"Z"),created:serverTimestamp()});
+    b.update(doc(db,"sos",s.id),{returnAuthorized:true,returnAuthorizedAt:serverTimestamp(),returnStatus:"requested"});
+    await b.commit();retErr="";
+  }catch(e){retErr="Failed: "+e.code;}
+}
 function renderMissionAck(){
   const box=$("missionAck"),bd=$("ackBadge");box.textContent="";
   if(!tel||!tel.mission_ack_id){bd.className="badge b-mute";bd.textContent="Idle";
@@ -361,7 +408,7 @@ function render(){
   const ackMs=Number(String(tel&&tel.mission_ack_id||"").replace(/^m_/,""));   // mission ids are "m_<ms>", made by this page
   const flight=!live&&/^UPLOADED/.test(String(tel&&tel.mission_ack_status||""))&&Date.now()-ackMs<FLIGHT_WINDOW_MIN*60000;
   renderHeader(p,age,live,ep,eAge,eLive,flight);renderList(p,live);renderMap(s,p,live,ep,eLive);renderPoints(s,p,age,live);
-  renderChecks(s);renderMissionAck();renderElrs(s,ep,eAge,eLive,flight);renderDrone(p,age,live);
+  renderChecks(s);renderMissionAck();renderReturn(s,p,live);renderElrs(s,ep,eAge,eLive,flight);renderDrone(p,age,live);
 }
 setInterval(render,1000);
 if("serial" in navigator){   // reconnect automatically to a port this page was allowed before
@@ -413,4 +460,5 @@ async function review(accept){
   }catch(e){$("msg").className="t-bad";$("msg").textContent="Failed: "+e.code;}
 }
 $("acc").onclick=()=>review(true);$("rej").onclick=()=>review(false);
+$("retBtn").onclick=()=>{const s=sos.find(x=>x.id===sel);if(s)authoriseReturn(s);};
 </script></body></html>

@@ -113,6 +113,10 @@
             background: var(--red-soft); color: var(--red-dark); font-size: 13px; line-height: 1.45;
         }
         .note a { color: var(--red-dark); font-weight: 700; }
+        .btn { display: none; width: 100%; margin-top: 14px; padding: 14px; border: 0; border-radius: 12px;
+            background: var(--ok); color: #fff; font-family: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+        .btn:disabled { background: #d0d5dd; cursor: not-allowed; }
+        .cpr a { color: var(--red-dark); font-weight: 700; }
         footer { text-align: center; font-size: 11px; color: #98a2b3; margin-top: 18px; }
     </style>
 </head>
@@ -154,7 +158,13 @@
                 <div id="status-sub"></div>
                 <div class="stats" id="stats"></div>
                 <div id="map"></div>
+                <button id="done-btn" class="btn">Mission done · drone ready to fly</button>
             </div>
+        </section>
+
+        <section class="card cpr">
+            <h2 style="font-size:15px">While you wait</h2>
+            <p class="lead">Learn CPR basics: <a href="https://www.youtube.com/results?search_query=CPR+training+video" target="_blank" rel="noopener">Watch CPR videos (opens in a new tab)</a></p>
         </section>
 
         <p class="note">In a life-threatening emergency, also call <a href="tel:112">112</a>.</p>
@@ -164,7 +174,7 @@
     <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
     import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-    import { getFirestore, collection, addDoc, doc, onSnapshot, serverTimestamp }
+    import { getFirestore, collection, addDoc, doc, updateDoc, onSnapshot, serverTimestamp }
       from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
     const firebaseConfig = {
@@ -182,6 +192,7 @@
 
     let userLat = null, userLon = null, userAcc = 0;
     let map = null, droneMarker = null, polyline = null, droneUnsub = null;
+    let sosId = null, sosData = null, lastDrone = null;
     const $ = id => document.getElementById(id);
     const SOS_LABEL = 'SOS<small>Request help</small>';
 
@@ -290,14 +301,15 @@
     function watchSOS(id, btn) {
       onSnapshot(doc(db, "sos", id), snap => {
         if (!snap.exists()) return;
-        const s = snap.data().status;
+        sosId = id; sosData = snap.data();
+        const s = sosData.status;
         if (s === 'pending') {
           show('wait', 'SOS received', 'An operator is verifying your request. Keep your phone nearby.');
         } else if (s === 'accepted') {
-          show('ok', 'Request accepted', 'A drone is being prepared.');
           $('map').style.display = 'block';
           if (!map) initMap();
-          if (!droneUnsub) watchDrone();
+          if (!droneUnsub) { show('ok', 'Request accepted', 'A drone is being prepared.'); watchDrone(); }
+          else renderDrone();
         } else if (s === 'rejected') {
           show('warn', 'Request not accepted', 'Please call local emergency services on 112.');
           $('phone').disabled = false;
@@ -306,6 +318,17 @@
         }
       });
     }
+
+    $('done-btn').addEventListener('click', async () => {
+      const b = $('done-btn');
+      b.disabled = true;
+      try {
+        await updateDoc(doc(db, "sos", sosId), { userConfirmed: true, confirmedAt: serverTimestamp() });
+      } catch (e) {
+        console.error(e);
+        b.disabled = false;
+      }
+    });
 
     function initMap() {
       map = L.map('map').setView([userLat, userLon], 15);
@@ -321,35 +344,54 @@
     function watchDrone() {
       droneUnsub = onSnapshot(doc(db, "public_status", "drone01"), snap => {
         if (!snap.exists()) return;
-        const d = snap.data();
-        if (d.location && typeof d.location.latitude === 'number') { d.lat = d.location.latitude; d.lon = d.location.longitude; }
-        const state = d.state;
-        if (state === 'FLYING') show('fly', 'Drone en route', 'Stay where you are and keep the area clear.');
-        else if (state === 'LANDING') show('fly', 'Drone landing', 'Stand at least 10 m away until the propellers stop.');
-        else if (state === 'LANDED') {
-          show('ok', 'Drone has arrived', 'Aid has been delivered.');
-          stats(null);
-        }
-        else if (state === 'FAILED') show('err', 'Drone problem', 'The operator has been alerted. Please call 112.');
-        else show('wait', 'Preparing drone…', 'Your request is accepted. Launch will start shortly.');
-
-        if (!d.lat || !d.lon) return;
-        const dist = calcDistance(d.lat, d.lon, userLat, userLon);
-        if (state === 'FLYING' || state === 'LANDING') {
-          const s = Math.round(dist / 5);
-          stats(dist >= 1000 ? (dist / 1000).toFixed(1) + ' km' : dist.toFixed(0) + ' m',
-                s >= 90 ? '~' + Math.round(s / 60) + ' min' : '~' + s + ' s');
-        }
-        if (!droneMarker) {
-          droneMarker = L.circleMarker([d.lat, d.lon], {
-            radius: 8, color: '#fff', weight: 3, fillColor: '#d92d20', fillOpacity: 1
-          }).addTo(map).bindTooltip('Drone', { permanent: true, direction: 'top', offset: [0, -8] });
-        } else {
-          droneMarker.setLatLng([d.lat, d.lon]);
-        }
-        polyline.addLatLng([d.lat, d.lon]);
-        map.fitBounds([[d.lat, d.lon], [userLat, userLon]], { padding: [30, 30] });
+        lastDrone = snap.data();
+        renderDrone();
       });
+    }
+
+    function renderDrone() {
+      const d = lastDrone;
+      if (!d || !map) return;
+      if (d.location && typeof d.location.latitude === 'number') { d.lat = d.location.latitude; d.lon = d.location.longitude; }
+      const state = d.state;
+      const back = sosData && sosData.returnAuthorized === true;
+      const confirmed = sosData && sosData.userConfirmed === true;
+      $('done-btn').style.display = 'none';
+      let showStats = false;
+
+      if (back && state === 'IDLE') show('ok', 'Drone is back at base', 'Thank you.');
+      else if (back && state === 'RETURNING') show('fly', 'Drone returning to base', 'Stay at least 10 m away from the drone when it takes off.');
+      else if (back && state === 'FAILED') show('err', 'Drone problem', 'The operator has been alerted. Please call 112.');
+      else if (state === 'FLYING') { show('fly', 'Drone en route', 'Stay where you are and keep the area clear.'); showStats = true; }
+      else if (state === 'LANDING') { show('fly', 'Drone landing', 'Stand at least 10 m away until the propellers stop.'); showStats = true; }
+      else if (state === 'LANDED' && confirmed) show('wait', 'Waiting for operator to authorise return', 'The drone will fly back to base once the operator confirms it is safe.');
+      else if (state === 'LANDED') {
+        show('ok', 'Drone has arrived', 'Aid has been delivered. Press the button below when the drone is ready to fly back.');
+        $('done-btn').style.display = 'block';
+        $('done-btn').disabled = false;
+      }
+      else if (state === 'FAILED') show('err', 'Drone problem', 'The operator has been alerted. Please call 112.');
+      else show('wait', 'Preparing drone…', 'Your request is accepted. Launch will start shortly.');
+
+      if (showStats && userLat !== null && d.lat && d.lon) {
+        const dist = calcDistance(d.lat, d.lon, userLat, userLon);
+        const sec = Math.round(dist / 5);
+        stats(dist >= 1000 ? (dist / 1000).toFixed(1) + ' km' : dist.toFixed(0) + ' m',
+              sec >= 90 ? '~' + Math.round(sec / 60) + ' min' : '~' + sec + ' s');
+      } else {
+        stats(null);
+      }
+
+      if (!d.lat || !d.lon) return;
+      if (!droneMarker) {
+        droneMarker = L.circleMarker([d.lat, d.lon], {
+          radius: 8, color: '#fff', weight: 3, fillColor: '#d92d20', fillOpacity: 1
+        }).addTo(map).bindTooltip('Drone', { permanent: true, direction: 'top', offset: [0, -8] });
+      } else {
+        droneMarker.setLatLng([d.lat, d.lon]);
+      }
+      polyline.addLatLng([d.lat, d.lon]);
+      map.fitBounds([[d.lat, d.lon], [userLat, userLon]], { padding: [30, 30] });
     }
 
     function calcDistance(lat1, lon1, lat2, lon2) {
