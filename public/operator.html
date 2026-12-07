@@ -254,7 +254,7 @@ function pushTrack(){
     .catch(e=>{boxerMsg="Can't publish controller telemetry: "+e.code;});}
 // ===== Mission log: every event -> sos/{id}/log in Firestore; the whole log is saved to GitHub as a Markdown file =====
 // Logging must never break telemetry: every write is async and its errors only show in the Mission log card.
-let ghTok=null,logMsg="",logOk="",saveT={};try{ghTok=localStorage.getItem("ghToken");}catch(e){}
+let ghTok=null,logMsg="",logOk="",saveT={};   // ghTok comes from Firestore config/github (operator only), read after login
 const lsGet=k=>{try{return localStorage.getItem(k);}catch(e){return null;}}, lsSet=(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}};
 // Current mission for the log: newest accepted SOS, for LOG_WINDOW_MIN after it was created.
 function cur(){const s=sos.find(x=>x.status==="accepted");return s&&Date.now()-tsMs(s.createdAt)<LOG_WINDOW_MIN*60000?s:null;}
@@ -499,7 +499,7 @@ function render(){
   const flight=!jLive&&/^(RETURN_)?UPLOADED/.test(String(tel&&tel.mission_ack_status||""))&&Date.now()-ackMs<FLIGHT_WINDOW_MIN*60000;
   if(elrs&&eLive!==lastELive){if(lastELive!=null){const m=cur();if(m)logEv(m.id,"controller",eLive?"Telemetry back":"Telemetry lost",ctlTxt());}lastELive=eLive;}
   $("logInfo").className=logMsg?"card-b t-bad":"card-b hint";
-  $("logInfo").textContent=logMsg||logOk||(ghTok?`Saves to ${LOG_REPO} automatically, ${LOG_SAVE_S} s after each event.`:"Set a GitHub token to save mission logs automatically.");
+  $("logInfo").textContent=logMsg||logOk||(ghTok?`Saves to ${LOG_REPO} automatically, ${LOG_SAVE_S} s after each event.`:"No GitHub token yet: click Token (saved in Firebase config/github).");
   renderHeader(jp,age,jLive,ep,eAge,eLive,flight);renderList(p,live);renderMap(s,p,live,ep,eLive);renderPoints(s,p,live);
   renderChecks(s,p,live);renderMissionAck();renderReturn(s,p,live);renderElrs(s,ep,eAge,eLive,flight);renderDrone(jp,age,jLive);
 }
@@ -524,6 +524,8 @@ onAuthStateChanged(auth,user=>{ const u=user&&!user.isAnonymous?user:null;
     listErr="";sos=s.docs.map(d=>({id:d.id,...d.data()}));if(elrs)pushTrack();   // accept / return -> state at once
     const m=cur();if(m)saveSoon(m.id);render();   // picks up SOS page events (sent, mission done) and saves missed logs
   },e=>{listErr="Read error: "+e.code+" (is this the operator email in the rules?)";render();}));
+  unsubs.push(onSnapshot(doc(db,"config","github"),s=>{ghTok=s.exists()&&s.data().token||null;render();},
+    e=>{logMsg="Can't read the GitHub token from Firebase: "+e.code+" (rules published?)";render();}));
   unsubs.push(onSnapshot(doc(db,"status","drone01"),s=>{tel=s.exists()?s.data():null;try{logJetson();}catch(e){}render();},e=>console.error(e)));
 });
 
@@ -562,8 +564,9 @@ async function review(accept){
     $("msg").className=accept?"t-ok":"t-bad";$("msg").textContent=accept?"Accepted — mission sent to the Jetson.":"Rejected.";
   }catch(e){$("msg").className="t-bad";$("msg").textContent="Failed: "+e.code;}
 }
-$("logTok").onclick=()=>{const v=prompt(`GitHub fine-grained token for ${LOG_REPO} (Contents: read and write). Leave empty to remove it.`);
-  if(v===null)return;ghTok=v.trim()||null;ghTok?lsSet("ghToken",ghTok):localStorage.removeItem("ghToken");logMsg=logOk="";render();};
+$("logTok").onclick=async()=>{const v=prompt(`GitHub fine-grained token for ${LOG_REPO} (Contents: read and write). Saved in Firebase for every operator browser. Leave empty to remove it.`);
+  if(v===null)return;
+  try{await setDoc(doc(db,"config","github"),{token:v.trim(),updatedAt:serverTimestamp()});logMsg=logOk="";}catch(e){logMsg="Can't save the token in Firebase: "+e.code;}render();};
 $("logSave").onclick=()=>{const id=sel||(cur()||{}).id;if(id)saveLog(id);};
 $("acc").onclick=()=>review(true);$("rej").onclick=()=>review(false);
 $("retBtn").onclick=()=>{const s=sos.find(x=>x.id===sel);if(s)authoriseReturn(s);};
