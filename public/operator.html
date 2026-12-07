@@ -136,6 +136,10 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 360px;gap:16px;paddi
     <div class="card-h"><h2>Mission acknowledgement</h2><span id="ackBadge" class="badge b-mute">Idle</span></div>
     <div class="card-b" id="missionAck"></div>
    </div>
+   <div class="card">
+    <div class="card-h"><h2>Mission log · GitHub</h2><span><button id="logTok" style="padding:3px 10px;font-size:12px">Token</button> <button id="logSave" style="padding:3px 10px;font-size:12px">Save now</button></span></div>
+    <div class="card-b hint" id="logInfo"></div>
+   </div>
    <div class="card" id="elrsCard">
     <div class="card-h"><h2>Controller telemetry · ELRS</h2><span><button id="boxerBtn" style="padding:3px 10px;font-size:12px">Connect Boxer</button> <span id="eBadge" class="badge b-mute">No data</span></span></div>
     <div class="card-b" id="elrs"></div>
@@ -152,7 +156,7 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 360px;gap:16px;paddi
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,signInWithEmailAndPassword,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {getFirestore,collection,query,orderBy,limit,onSnapshot,doc,setDoc,writeBatch,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {getFirestore,collection,query,orderBy,limit,onSnapshot,doc,setDoc,addDoc,getDocs,writeBatch,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 // ===== SETTINGS =====
 const firebaseConfig={
@@ -166,6 +170,8 @@ const HOME={lat:13.0262757,lon:80.0196648};   // map start only
 const RADIUS_M=1000, MIN_BATTERY=60;          // manual 1 km check: A (SOS) must be within RADIUS_M of B (drone)
 const BENCH_MODE=true;               // true: drone telemetry checks warn but do NOT block Accept. Set false before real use.
 const MISSION_TTL_MIN=10;
+const LOG_REPO="Arunaerobot/dbaas-mission-logs";   // private repo for mission logs; token = fine-grained, this repo only, Contents read/write
+const LOG_WINDOW_MIN=120, LOG_SAVE_S=15;   // events go to the newest accepted SOS for this long; GitHub save 15 s after the last event
 const FLIGHT_WINDOW_MIN=60;          // after an upload, Jetson loss counts as "in flight" (expected) for this long
 const ELRS_STALE_S=5;                // controller telemetry older than this (s) = lost. Needs Chrome/Edge and the page on http://localhost or https
 // ====================
@@ -241,10 +247,58 @@ let lastPush=0,lastKey="";
 function pushTrack(){
   const s=sos.find(x=>x.status==="accepted"), p=epos(), armed=elrs&&typeof elrs.armed==="boolean"?elrs.armed:null;   // newest accepted SOS = current mission
   if(s){ctl=ctlStep(ctl,s,armed,Date.now());try{localStorage.setItem("ctl",JSON.stringify(ctl));}catch(e){}}
+  try{logCtl();}catch(e){}
   const st=s?ctl.state:null, key=st+"|"+armed;
   if(!auth.currentUser||(key===lastKey&&Date.now()-lastPush<2000))return;lastPush=Date.now();lastKey=key;
   setDoc(doc(db,"public_track","drone01"),{lat:p?p.lat:null,lon:p?p.lon:null,state:st,armed,sos_id:s?s.id:null,updatedAt:serverTimestamp()})
     .catch(e=>{boxerMsg="Can't publish controller telemetry: "+e.code;});}
+// ===== Mission log: every event -> sos/{id}/log in Firestore; the whole log is saved to GitHub as a Markdown file =====
+// Logging must never break telemetry: every write is async and its errors only show in the Mission log card.
+let ghTok=null,logMsg="",logOk="",saveT={};try{ghTok=localStorage.getItem("ghToken");}catch(e){}
+const lsGet=k=>{try{return localStorage.getItem(k);}catch(e){return null;}}, lsSet=(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}};
+// Current mission for the log: newest accepted SOS, for LOG_WINDOW_MIN after it was created.
+function cur(){const s=sos.find(x=>x.status==="accepted");return s&&Date.now()-tsMs(s.createdAt)<LOG_WINDOW_MIN*60000?s:null;}
+function logEv(id,src,ev,detail){if(!id)return;
+  addDoc(collection(db,"sos",id,"log"),{t:serverTimestamp(),src,ev:String(ev).slice(0,80),detail:String(detail||"").slice(0,500)})
+    .then(()=>saveSoon(id)).catch(e=>{logMsg="Can't write the mission log: "+e.code;});}
+const ctlTxt=()=>{const e=elrs||{},p=epos(),n=(v,d=1)=>isNum(v)?v.toFixed(d):"?";
+  return `pos ${p?fmt(p.lat,p.lon):"no fix"} · alt ${n(e.baro_alt_m)} m · ${e.sats??"?"} sats · ${n(e.volt)} V ${e.pct??"?"}% · LQ ${e.rx_lq??"?"}%`;};
+function logCtl(){const m=cur();if(!m||!elrs||ctl.sos!==m.id)return;   // controller state / armed / mode changes
+  const k=[m.id,ctl.state,elrs.armed,elrs.mode].join("|");if(k===lsGet("ctlLog"))return;lsSet("ctlLog",k);
+  logEv(m.id,"controller",`${ctl.state} · ${elrs.armed===true?"armed":elrs.armed===false?"disarmed":"arm ?"} · ${elrs.mode||"mode ?"}`,
+    `${ctlTxt()} · Firestore: public_track.state ← ${ctl.state}`);}
+function logJetson(){const m=cur();if(!m||!tel)return;   // Jetson state / mission acknowledgement changes
+  const k=[m.id,tel.state,tel.mission_ack_id,tel.mission_ack_status].join("|");if(k===lsGet("jetLog"))return;lsSet("jetLog",k);
+  logEv(m.id,"jetson",`State ${tel.state||"?"} · ack ${tel.mission_ack_status||"—"}`,
+    `${tel.mission_ack_id||"no mission"} · FC ${tel.mission_ack_fc_status||"—"} · ${tel.mission_ack_reason||""}`);}
+function saveSoon(id,s=LOG_SAVE_S){clearTimeout(saveT[id]);saveT[id]=setTimeout(()=>saveLog(id),s*1000);}
+const b64=t=>{let b="";for(const x of new TextEncoder().encode(t))b+=String.fromCharCode(x);return btoa(b);};
+const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const SRC={sos:"SOS page",operator:"Operator page",jetson:"Jetson",controller:"Controller (ELRS)"};
+function logMd(id,s,ev){
+  const t=x=>x&&x.toDate?x.toDate().toLocaleString("en-IN",{hour12:false}):"—", c=v=>String(v??"").replace(/\|/g,"/").replace(/\n/g," ");
+  const ph=s&&s.phone?s.phone.slice(0,-4).replace(/\d/g,"•")+s.phone.slice(-4):"—";   // masked; the full number stays in Firebase
+  return [`# Mission log · SOS ${id}`,"",`- Created: ${t(s&&s.createdAt)}`,`- Phone: ${ph}`,
+    `- SOS point: ${s&&isNum(s.lat)?fmt(s.lat,s.lon):"—"} (${s&&s.pinned?"pinned on map":"phone GPS"}${s&&isNum(s.accuracy)?` ±${Math.round(s.accuracy)} m`:""})`,
+    `- Status: ${s?s.status:"?"}${s&&s.userConfirmed?" · user confirmed done":""}${s&&s.returnAuthorized?" · return authorised":""}`,
+    `- Operator: ${auth.currentUser&&auth.currentUser.email}`,"",
+    "| Time | Source | Event | Details |","|---|---|---|---|",
+    ...ev.map(e=>`| ${t(e.t)} | ${SRC[e.src]||c(e.src)} | ${c(e.ev)} | ${c(e.detail)} |`),""].join("\n");}
+async function saveLog(id){
+  if(!ghTok){logMsg="GitHub token not set — the log is kept in Firebase only.";render();return;}
+  try{
+    const s=sos.find(x=>x.id===id), ev=(await getDocs(query(collection(db,"sos",id,"log"),orderBy("t")))).docs.map(d=>d.data());
+    const path=`logs/${ymd(new Date(tsMs(s&&s.createdAt)||Date.now()))}_${id}.md`, body=b64(logMd(id,s,ev));
+    const api=`https://api.github.com/repos/${LOG_REPO}/contents/${path}`, h={Authorization:"Bearer "+ghTok,Accept:"application/vnd.github+json"};
+    const old=await fetch(api,{headers:h,cache:"no-store"});   // the file's sha is needed to update it
+    if(!old.ok&&old.status!==404)throw new Error("GitHub "+old.status+(old.status===401?" (token wrong or expired)":old.status===404?"":""));
+    const o=old.ok?await old.json():null;
+    if(o&&String(o.content||"").replace(/\n/g,"")===body){logOk=`Up to date · ${path}`;logMsg="";render();return;}   // nothing new: no empty commit
+    const r=await fetch(api,{method:"PUT",headers:h,body:JSON.stringify({message:`Mission log ${id} (${ev.length} events)`,content:body,sha:o?o.sha:undefined})});
+    if(!r.ok)throw new Error("GitHub "+r.status+" "+((await r.json().catch(()=>({}))).message||""));
+    logOk=`Saved ${new Date().toLocaleTimeString()} · ${path} (${ev.length} events)`;logMsg="";
+  }catch(e){logMsg="Log not saved to GitHub: "+e.message+" — retrying in 1 min";saveSoon(id,60);}
+  render();}
 // Drone position for every check and the map: controller (ELRS) when live, else the Jetson.
 function dpos(){const ep=epos(),eLive=!!elrs&&isNum(elrs.t)&&Date.now()/1000-elrs.t<ELRS_STALE_S;
   if(eLive&&ep)return{...ep,live:true,src:"controller"};
@@ -378,6 +432,7 @@ function renderReturn(s,p,live){
     else{badge="Waiting for drone";cls="b-info";}
   }
   $("retBadge").className="badge "+cls;$("retBadge").textContent=badge;
+  if(sent&&lsGet("retLog")!==s.id+"|"+badge){lsSet("retLog",s.id+"|"+badge);logEv(s.id,"operator","Return card: "+badge,ctlTxt());}
   const allOk=c.every(x=>x[1]);
   $("retBtn").disabled=sent||!allOk;
   $("retMsg").className=retErr?"t-bad":"hint";
@@ -386,10 +441,11 @@ function renderReturn(s,p,live){
 async function authoriseReturn(s){
   if(!confirm("Load the return-to-base mission on the drone? The pilot then arms in Loiter, switches to Auto and raises the throttle."))return;
   try{
-    const b=writeBatch(db);
-    b.set(doc(db,"missions","drone01"),{type:"RTL",mission_id:"m_"+Date.now(),sos_id:s.id,expires:new Date(Date.now()+MISSION_TTL_MIN*60000).toISOString().replace(/\.\d+Z$/,"Z"),created:serverTimestamp()});
+    const b=writeBatch(db), mid="m_"+Date.now();
+    b.set(doc(db,"missions","drone01"),{type:"RTL",mission_id:mid,sos_id:s.id,expires:new Date(Date.now()+MISSION_TTL_MIN*60000).toISOString().replace(/\.\d+Z$/,"Z"),created:serverTimestamp()});
     b.update(doc(db,"sos",s.id),{returnAuthorized:true,returnAuthorizedAt:serverTimestamp(),returnStatus:"requested"});
     await b.commit();retErr="";
+    logEv(s.id,"operator","Return authorised",`Return mission ${mid} · ${ctlTxt()} · Firestore: missions/drone01 ← RTL ${mid}, sos.returnAuthorized ← true`);
   }catch(e){retErr="Failed: "+e.code;}
 }
 function renderMissionAck(){
@@ -433,6 +489,7 @@ function renderElrs(s,ep,eAge,eLive,flight){
   if(ep)box.append(mapLink(ep.lat,ep.lon));
 }
 
+let lastELive=null;
 function render(){
   const jp=tpos(), age=ageS(tel&&tel.time), jLive=!!tel&&age<10, s=sos.find(x=>x.id===sel);   // jp/jLive: Jetson only
   const ep=epos(), eAge=elrs&&isNum(elrs.t)?Date.now()/1000-elrs.t:Infinity, eLive=eAge<ELRS_STALE_S;
@@ -440,6 +497,9 @@ function render(){
   // Flight phase: mission uploaded and the Jetson has gone offline (unplugged / no internet) -> ELRS is the only live source.
   const ackMs=Number(String(tel&&tel.mission_ack_id||"").replace(/^m_/,""));   // mission ids are "m_<ms>", made by this page
   const flight=!jLive&&/^(RETURN_)?UPLOADED/.test(String(tel&&tel.mission_ack_status||""))&&Date.now()-ackMs<FLIGHT_WINDOW_MIN*60000;
+  if(elrs&&eLive!==lastELive){if(lastELive!=null){const m=cur();if(m)logEv(m.id,"controller",eLive?"Telemetry back":"Telemetry lost",ctlTxt());}lastELive=eLive;}
+  $("logInfo").className=logMsg?"card-b t-bad":"card-b hint";
+  $("logInfo").textContent=logMsg||logOk||(ghTok?`Saves to ${LOG_REPO} automatically, ${LOG_SAVE_S} s after each event.`:"Set a GitHub token to save mission logs automatically.");
   renderHeader(jp,age,jLive,ep,eAge,eLive,flight);renderList(p,live);renderMap(s,p,live,ep,eLive);renderPoints(s,p,live);
   renderChecks(s,p,live);renderMissionAck();renderReturn(s,p,live);renderElrs(s,ep,eAge,eLive,flight);renderDrone(jp,age,jLive);
 }
@@ -461,9 +521,10 @@ onAuthStateChanged(auth,user=>{ const u=user&&!user.isAnonymous?user:null;
   if(!u)return;
   $("who").textContent=u.email;initMap();
   unsubs.push(onSnapshot(query(collection(db,"sos"),orderBy("createdAt","desc"),limit(30)),s=>{
-    listErr="";sos=s.docs.map(d=>({id:d.id,...d.data()}));if(elrs)pushTrack();render();   // accept / return -> state at once
+    listErr="";sos=s.docs.map(d=>({id:d.id,...d.data()}));if(elrs)pushTrack();   // accept / return -> state at once
+    const m=cur();if(m)saveSoon(m.id);render();   // picks up SOS page events (sent, mission done) and saves missed logs
   },e=>{listErr="Read error: "+e.code+" (is this the operator email in the rules?)";render();}));
-  unsubs.push(onSnapshot(doc(db,"status","drone01"),s=>{tel=s.exists()?s.data():null;render();},e=>console.error(e)));
+  unsubs.push(onSnapshot(doc(db,"status","drone01"),s=>{tel=s.exists()?s.data():null;try{logJetson();}catch(e){}render();},e=>console.error(e)));
 });
 
 function initMap(){
@@ -487,15 +548,23 @@ async function review(accept){
   const s=sos.find(x=>x.id===sel);if(!s)return;
   if(!confirm(`${accept?"ACCEPT":"REJECT"} SOS from ${s.phone}?`))return;
   try{
-    const b=writeBatch(db);
+    const b=writeBatch(db), mid="m_"+Date.now(), p=dpos(), live=!!p&&p.live;
+    const fails=checks(s,p,live).filter(x=>!x.ok).map(x=>x.t).join("; ")||"none";
     if(accept){
-      b.set(doc(db,"missions","drone01"),{mission_id:"m_"+Date.now(),sos_id:s.id,land_lat:s.lat,land_lon:s.lon,
+      b.set(doc(db,"missions","drone01"),{mission_id:mid,sos_id:s.id,land_lat:s.lat,land_lon:s.lon,
         expires:new Date(Date.now()+MISSION_TTL_MIN*60000).toISOString().replace(/\.\d+Z$/,"Z"),created:serverTimestamp()});
     }
     b.update(doc(db,"sos",s.id),{status:accept?"accepted":"rejected",reviewedAt:serverTimestamp()});
-    await b.commit();$("msg").className=accept?"t-ok":"t-bad";$("msg").textContent=accept?"Accepted — mission sent to the Jetson.":"Rejected.";
+    await b.commit();
+    logEv(s.id,"operator",accept?"SOS accepted":"SOS rejected",accept
+      ?`Delivery mission ${mid} · land ${fmt(s.lat,s.lon)} · A–B ${p?Math.round(dist(p.lat,p.lon,s.lat,s.lon))+" m ("+p.src+")":"unknown"} · checks not passed: ${fails} · Firestore: missions/drone01 ← DELIVER ${mid}, sos.status ← accepted`
+      :`Checks not passed: ${fails} · Firestore: sos.status ← rejected`);
+    $("msg").className=accept?"t-ok":"t-bad";$("msg").textContent=accept?"Accepted — mission sent to the Jetson.":"Rejected.";
   }catch(e){$("msg").className="t-bad";$("msg").textContent="Failed: "+e.code;}
 }
+$("logTok").onclick=()=>{const v=prompt(`GitHub fine-grained token for ${LOG_REPO} (Contents: read and write). Leave empty to remove it.`);
+  if(v===null)return;ghTok=v.trim()||null;ghTok?lsSet("ghToken",ghTok):localStorage.removeItem("ghToken");logMsg=logOk="";render();};
+$("logSave").onclick=()=>{const id=sel||(cur()||{}).id;if(id)saveLog(id);};
 $("acc").onclick=()=>review(true);$("rej").onclick=()=>review(false);
 $("retBtn").onclick=()=>{const s=sos.find(x=>x.id===sel);if(s)authoriseReturn(s);};
 </script></body></html>
