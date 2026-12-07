@@ -314,6 +314,14 @@
       $('status-icon').innerHTML = ICON[kind];
       $('status-text').textContent = text;
       $('status-sub').textContent = sub || '';
+      if (sosId && text !== lastShown) { lastShown = text; logSos('Shows: ' + text, sub); }
+    }
+    // Mission log: what this page did and showed, appended to sos/{id}/log (the operator page saves it to GitHub).
+    let lastShown = '';
+    function logSos(ev, detail) {
+      if (!sosId) return;
+      addDoc(collection(db, 'sos', sosId, 'log'), { t: serverTimestamp(), src: 'sos', ev: ev.slice(0, 80), detail: (detail || '').slice(0, 500) })
+        .catch(e => console.error('Mission log write failed', e));
     }
     function stats(dist, eta) {
       $('stats').innerHTML = dist == null ? '' :
@@ -352,6 +360,9 @@
           createdAt: serverTimestamp()
         });
         btn.innerHTML = 'Sent';
+        sosId = ref.id;
+        logSos('SOS sent', sendLat.toFixed(6) + ', ' + sendLon.toFixed(6) + ' · ' + (pinned ? 'pinned on map' : 'phone GPS') +
+          ' ±' + Math.round(userAcc) + ' m · Firestore: sos/' + ref.id + ' created (pending)');
         if (geoWatch !== null) navigator.geolocation.clearWatch(geoWatch);
         userLat = sendLat; userLon = sendLon;  // tracking map shows the point that was sent
         if (pin) { pin.dragging.disable(); pickMap.off('click'); }
@@ -393,6 +404,7 @@
       b.disabled = true;
       try {
         await updateDoc(doc(db, "sos", sosId), { userConfirmed: true, confirmedAt: serverTimestamp() });
+        logSos('User pressed Mission done', 'Firestore: sos.userConfirmed ← true');
       } catch (e) {
         console.error(e);
         b.disabled = false;
