@@ -243,11 +243,14 @@ function ctlStep(c,s,armed,now){   // c={sos,ret,state,armedAt(ms)}, s = SOS of 
     return{...c,armedAt:null,state:c.state==="FLYING"?(flew?"LANDED":"RECEIVED"):c.state==="RETURNING"&&flew?"IDLE":c.state};}
   return c;}
 // Publish controller position + flight state for the SOS page. Max one write / 2 s, at once when the state changes.
-let lastPush=0,lastKey="";
+let lastPush=0,lastKey="",doneSent={};
 function pushTrack(){
   const s=sos.find(x=>x.status==="accepted"), p=epos(), armed=elrs&&typeof elrs.armed==="boolean"?elrs.armed:null;   // newest accepted SOS = current mission
   if(s){ctl=ctlStep(ctl,s,armed,Date.now());try{localStorage.setItem("ctl",JSON.stringify(ctl));}catch(e){}}
   try{logCtl();}catch(e){}
+  if(s&&ctl.sos===s.id&&ctl.state==="IDLE"&&s.returnStatus!=="completed"&&!doneSent[s.id]){doneSent[s.id]=1;   // back at base
+    setDoc(doc(db,"sos",s.id),{returnStatus:"completed"},{merge:true})
+      .then(()=>logEv(s.id,"operator","Mission completed","Firestore: sos.returnStatus ← completed")).catch(e=>{doneSent[s.id]=0;});}
   const st=s?ctl.state:null, key=st+"|"+armed;
   if(!auth.currentUser||(key===lastKey&&Date.now()-lastPush<2000))return;lastPush=Date.now();lastKey=key;
   setDoc(doc(db,"public_track","drone01"),{lat:p?p.lat:null,lon:p?p.lon:null,state:st,armed,sos_id:s?s.id:null,updatedAt:serverTimestamp()})
@@ -299,10 +302,27 @@ async function saveLog(id){
     logOk=`Saved ${new Date().toLocaleTimeString()} · ${path} (${ev.length} events)`;logMsg="";
   }catch(e){logMsg="Log not saved to GitHub: "+e.message+" — retrying in 1 min";saveSoon(id,60);}
   render();}
-// Drone position for every check and the map: controller (ELRS) when live, else the Jetson.
+// Drone position for every check and the map: controller (ELRS) when live; the Jetson only while it is online
+// AND talking to the flight controller; otherwise the last controller position (Jetson FAILED / link lost / unplugged).
 function dpos(){const ep=epos(),eLive=!!elrs&&isNum(elrs.t)&&Date.now()/1000-elrs.t<ELRS_STALE_S;
   if(eLive&&ep)return{...ep,live:true,src:"controller"};
-  const p=tpos();return p?{...p,live:!!tel&&ageS(tel.time)<10,src:"jetson"}:null;}
+  const p=tpos(),jOk=!!tel&&ageS(tel.time)<10&&tel.state!=="FAILED";
+  if(p&&jOk)return{...p,live:true,src:"jetson"};
+  if(ep)return{...ep,live:false,src:"controller"};
+  return p?{...p,live:false,src:"jetson"}:null;}
+// Mission phase of an accepted SOS: live from the controller for the current mission; "completed" once back at base.
+const PHASE={RECEIVED:["Accepted · ready to fly","b-info","When Mission acknowledgement shows UPLOADED, pilot: arm in Loiter, switch to Auto, raise the throttle."],
+  FLYING:["En route to SOS","b-info","Drone flying to the SOS point."],
+  LANDED:["Landed at SOS point","b-ok","Waiting for the user to press Mission done."],
+  RETURNING:["Returning to base","b-info","Drone flying back to the launch point."],
+  IDLE:["Back at base","b-ok","Mission complete."]};
+function phase(s){
+  if(!s||s.status!=="accepted")return null;
+  if(s.returnStatus==="completed")return["Completed · back at base","b-ok","Mission complete."];
+  if(ctl.sos!==s.id||!PHASE[ctl.state])return null;
+  if(ctl.state==="RETURNING"&&!(elrs&&elrs.armed))return["Return loaded · pilot to start","b-info","Pilot: arm in Loiter, switch to Auto, raise the throttle."];
+  if(ctl.state==="LANDED"&&s.userConfirmed)return["Landed at SOS point","b-ok","User confirmed. Authorise the return below."];
+  return PHASE[ctl.state];}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
 function mapLink(lat,lon){const a=el("a","maplink","Open in Google Maps ↗");a.href=`https://www.google.com/maps?q=${lat},${lon}`;a.target="_blank";a.rel="noopener";return a;}
 function kv(box,rows){const g=el("div","kv");rows.forEach(([k,v])=>g.append(el("div","k",k),el("div","v",v==null||v===""?"—":String(v))));box.append(g);}
@@ -333,8 +353,12 @@ function renderHeader(p,age,live,ep,eAge,eLive,flight){
   const b=$("banner"), ps=p?fmt(p.lat,p.lon):"unknown"; b.style.display="none";
   if(flight&&!eLive){b.className="fail";b.textContent=elrs?`Controller telemetry lost — last ELRS position ${ep?fmt(ep.lat,ep.lon):"unknown"}, ${isFinite(eAge)?Math.round(eAge)+" s":"(time unknown)"} ago`
       :"Mission uploaded but no controller telemetry — plug in the Boxer (USB Serial) and click Connect Boxer";b.style.display="block";}
-  else if(tel&&!live&&!flight){b.className="lost";b.textContent=`Link lost — last telemetry ${isFinite(age)?Math.round(age)+" s":"(time unknown)"} ago at ${ps}`;b.style.display="block";}
-  else if(tel&&tel.state==="FAILED"){b.className="fail";b.textContent=`Drone failed: ${tel.reason||"no reason given"} — last position ${ps}`;b.style.display="block";}
+  else if(tel&&(!live&&!flight||tel.state==="FAILED")){   // Jetson problem: the drone position comes from the controller
+    const why=!live?`Jetson link lost (${isFinite(age)?Math.round(age)+" s":"time unknown"} ago)`:`Jetson: ${tel.reason||"failed"}`;
+    b.className=eLive?"lost":"fail";b.style.display="block";
+    b.textContent=eLive?`${why} — drone position from the controller: ${ep?fmt(ep.lat,ep.lon):"no GPS fix"}`
+      :elrs?`${why} — controller telemetry also lost; last controller position ${ep?fmt(ep.lat,ep.lon):"unknown"}`
+      :`${why} — connect the Boxer for the drone position (last Jetson position ${ps})`;}
 }
 
 function renderList(p,live){
@@ -344,7 +368,8 @@ function renderList(p,live){
   if(!sos.length){rows.append(el("div","empty","No SOS requests yet."));return;}
   sos.forEach(s=>{
     const d=el("div","req"+(sel===s.id?" sel":"")), top=el("div","req-top"), ms=tsMs(s.createdAt);
-    top.append(el("span","badge "+(STATUS_CLS[s.status]||"b-mute"),String(s.status||"unknown")),
+    const ph=phase(s);
+    top.append(el("span","badge "+(ph?ph[1]:STATUS_CLS[s.status]||"b-mute"),ph?ph[0]:String(s.status||"unknown")),
                el("span","muted small",ms?new Date(ms).toLocaleString([],{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"—"));
     const hasA=isNum(s.lat)&&isNum(s.lon);
     d.append(top,el("div","req-phone",s.phone||"(no phone)"),
@@ -379,7 +404,7 @@ function renderPoints(s,p,live){
   const g=el("div","pts");
   g.append(tile("pa","A","SOS location",s.lat,s.lon,s.pinned?`Pinned on map by user${isNum(s.accuracy)?` (GPS ±${Math.round(s.accuracy)} m)`:""}`:isNum(s.accuracy)?`Phone GPS ±${Math.round(s.accuracy)} m`:"Phone accuracy unknown"),
            tile("pb","B","Drone position",p&&p.lat,p&&p.lon,
-             p&&p.src==="controller"?`Controller (ELRS) · ${elrs.sats??"?"} sats · ${eAge.toFixed(0)} s ago`
+             p&&p.src==="controller"?`Controller (ELRS) · ${elrs.sats??"?"} sats · ${eAge.toFixed(0)} s ago${p.live?"":" · NOT LIVE"}`
              :tel?`Jetson · fix ${tel.gps_fix??"?"} · ${tel.sats??"?"} sats · ${isFinite(age)?Math.round(age)+" s ago":"time unknown"}${live?"":" · NOT LIVE"}`:"No controller or Jetson telemetry"));
   const d=p&&isNum(s.lat)&&isNum(s.lon)?dist(p.lat,p.lon,s.lat,s.lon):NaN, ok=live&&isFinite(d)&&d<=RADIUS_M;
   const w=el("div","dist"),top=el("div","dist-top"),bar=el("div","bar"),fill=el("div",ok?"f-ok":"f-bad");
@@ -393,7 +418,11 @@ function renderPoints(s,p,live){
 function renderChecks(s,p,live){
   const chk=$("chk");chk.textContent="";$("hint").textContent="";
   $("acc").disabled=$("rej").disabled=true;$("bench").style.display=BENCH_MODE?"":"none";
+  const h2=$("chk").closest(".card").querySelector("h2");h2.textContent=s&&s.status!=="pending"?"Mission status":"Pre-flight checklist";
   if(!s){chk.append(el("div","empty","Select a request."));return;}
+  if(s.status!=="pending"){const ph=phase(s);
+    chk.append(el("div","badge "+(ph?ph[1]:STATUS_CLS[s.status]||"b-mute"),ph?ph[0]:String(s.status)));
+    $("hint").textContent=ph?ph[2]:s.status==="rejected"?"Request rejected.":"Accepted (no live mission data for this request).";return;}
   const c=checks(s,p,live);
   c.forEach(x=>{const st=x.ok?"ok":(x.soft&&BENCH_MODE?"soft":"bad"),r=el("div","ck "+st);
     r.append(el("span","ck-ic",x.ok?"✓":st==="soft"?"!":"✕"),el("span","ck-t",x.t));chk.append(r);});
@@ -413,7 +442,7 @@ function renderReturn(s,p,live){
   if(retFor!==s.id){retFor=s.id;retErr="";$("areaClear").checked=false;}
   // State, armed and battery: controller first (the Jetson is unplugged after the upload), else the Jetson.
   const ctrl=p&&p.src==="controller", sent=s.returnAuthorized===true;
-  const st=String(ctl.sos===s.id&&ctl.state?ctl.state:tel&&tel.state||"");
+  const st=s.returnStatus==="completed"?"IDLE":String(ctl.sos===s.id&&ctl.state?ctl.state:tel&&tel.state||"");
   const armed=elrs&&typeof elrs.armed==="boolean"?elrs.armed:!!(tel&&tel.armed);
   const bat=ctrl&&isNum(elrs.pct)?elrs.pct:tel&&isNum(tel.battery_pct)?tel.battery_pct:null;
   const d=p&&isNum(s.lat)&&isNum(s.lon)?dist(p.lat,p.lon,s.lat,s.lon):NaN;
