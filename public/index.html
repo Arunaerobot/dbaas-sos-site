@@ -409,36 +409,43 @@
     }
 
     function watchDrone() {
-      // State (FLYING, LANDED...) comes from the Jetson.
+      // Jetson status: only used until the operator's controller publishes this mission (the Jetson is unplugged after upload).
       droneUnsub = onSnapshot(doc(db, "public_status", "drone01"), snap => {
         lastDrone = snap.exists() ? snap.data() : null;
         renderDrone();
       });
-      // Position comes from the operator's controller (ELRS) telemetry; the Jetson is offline in flight.
+      // Controller (ELRS via the operator page): position + flight state, tagged with the SOS it belongs to.
       onSnapshot(doc(db, "public_track", "drone01"), snap => {
         lastTrack = snap.exists() ? snap.data() : null;
         renderDrone();
       });
     }
 
-    // Controller position if updated in the last 30 s, else the Jetson GPS (only while the Jetson is online).
-    function dronePos() {
+    // The controller data is ours if it is tagged with this SOS (or fresh, for older operator pages without tags).
+    function trackIsOurs() {
       const t = lastTrack;
-      if (t && typeof t.lat === 'number' && t.updatedAt && Date.now() - t.updatedAt.toMillis() < 30000) return t;
+      return !!t && (t.sos_id === sosId || (!t.sos_id && t.updatedAt && Date.now() - t.updatedAt.toMillis() < 30000));
+    }
+    function dronePos() {
+      if (trackIsOurs() && typeof lastTrack.lat === 'number') return lastTrack;
       const d = lastDrone;
       return d && typeof d.lat === 'number' ? d : null;
+    }
+    function droneState() {
+      if (trackIsOurs() && lastTrack.state) return lastTrack.state;
+      return lastDrone && lastDrone.state;
     }
 
     function renderDrone() {
       if (!map) return;
-      const state = lastDrone && lastDrone.state, pos = dronePos();
+      const state = droneState(), pos = dronePos();
       const back = sosData && sosData.returnAuthorized === true;
       const confirmed = sosData && sosData.userConfirmed === true;
       $('done-btn').style.display = 'none';
       let showStats = false;
 
       if (back && state === 'IDLE') show('ok', 'Drone is back at base', 'Thank you.');
-      else if (back && state === 'RETURNING') show('fly', 'Drone returning to base', 'Stay at least 10 m away from the drone when it takes off.');
+      else if (back && state === 'RETURNING') show('fly', 'Drone returning to base', 'Stay at least 10 m away from the drone. It will take off shortly.');
       else if (back && state === 'FAILED') show('err', 'Drone problem', 'The operator has been alerted. Please call 112.');
       else if (state === 'FLYING') { show('fly', 'Drone en route', 'Stay where you are and keep the area clear.'); showStats = true; }
       else if (state === 'LANDING') { show('fly', 'Drone landing', 'Stand at least 10 m away until the propellers stop.'); showStats = true; }
