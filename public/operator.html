@@ -615,8 +615,10 @@ function camStop(){if(camStream)camStream.getTracks().forEach(t=>t.stop());camSt
 async function camStart(){
   camStop();
   try{
-    const id=$("camSel").value;
-    camStream=await navigator.mediaDevices.getUserMedia({audio:false,video:id?{deviceId:{exact:id},width:{ideal:1280},height:{ideal:720}}:true});
+    const id=$("camSel").value, dev=id?{deviceId:{exact:id}}:{};
+    try{camStream=await navigator.mediaDevices.getUserMedia({audio:false,video:{...dev,width:{ideal:1280},height:{ideal:720}}});}
+    catch(e){if(e.name!=="NotReadableError"&&e.name!=="OverconstrainedError")throw e;   // some capture sticks only start in their own format
+      camStream=await navigator.mediaDevices.getUserMedia({audio:false,video:id?dev:true});}
     const tr=camStream.getVideoTracks()[0], st=tr.getSettings();
     $("cam").srcObject=camStream;$("camBtn").textContent="Stop";
     if(st.deviceId)lsSet("camId",st.deviceId);
@@ -624,7 +626,8 @@ async function camStart(){
     await camList();   // names appear once the browser has camera permission
     camMsg(`Live: ${tr.label||"camera"} · ${st.width||"?"}×${st.height||"?"}`);
   }catch(e){camStop();camMsg(e.name==="NotAllowedError"?"Camera blocked: allow it in the address bar (camera icon), then Start again."
-    :e.name==="NotReadableError"?"The camera is in use by another app (close it), then Start again.":"Can't open the camera: "+e.name);}}
+    :e.name==="NotReadableError"?`Can't start this camera (${e.message||e.name}). Close any app using it (OBS, Camera app), check it's the receiver (not "OBS Virtual Camera"), then Start again.`
+    :"Can't open the camera: "+e.name+" "+(e.message||""));}}
 $("camBtn").onclick=()=>camStream?camStop():camStart();
 $("camSel").onchange=()=>{lsSet("camId",$("camSel").value);if(camStream)camStart();};
 $("camFull").onclick=()=>{const v=$("cam");(v.requestFullscreen||v.webkitRequestFullscreen||(()=>{})).call(v);};
