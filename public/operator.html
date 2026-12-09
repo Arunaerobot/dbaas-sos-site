@@ -75,6 +75,8 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 360px;gap:16px;paddi
 #acc{flex:1;background:var(--ok);border-color:var(--ok);color:#fff;font-weight:700;padding:11px}
 #rej{flex:1;color:var(--bad);border-color:#f1c3c3;font-weight:700;padding:11px}
 .hint{font-size:12px;color:var(--muted);margin-top:10px}
+#cam{display:block;width:100%;aspect-ratio:16/9;background:#000;object-fit:contain}
+#camSel{max-width:220px;font-size:12px;padding:3px 6px}
 #msg{font-size:13px;font-weight:600;margin-top:6px}
 /* key/value */
 .kv{display:grid;grid-template-columns:110px 1fr;gap:7px 12px}
@@ -109,6 +111,11 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 360px;gap:16px;paddi
   </section>
   <section class="col">
    <div class="card"><div id="map"></div></div>
+   <div class="card">
+    <div class="card-h"><h2>Drone camera</h2><span><select id="camSel"></select> <button id="camBtn" style="padding:3px 10px;font-size:12px">Start</button> <button id="camFull" style="padding:3px 10px;font-size:12px">Full screen</button></span></div>
+    <video id="cam" autoplay playsinline muted></video>
+    <div class="card-b hint" id="camMsg" style="margin:0">Plug the FPV/OTG video receiver into this laptop, pick it above and click Start.</div>
+   </div>
    <div class="card">
     <div class="card-h"><h2>Mission points</h2></div>
     <div class="card-b" id="points"></div>
@@ -593,6 +600,35 @@ async function review(accept){
     $("msg").className=accept?"t-ok":"t-bad";$("msg").textContent=accept?"Accepted — mission sent to the Jetson.":"Rejected.";
   }catch(e){$("msg").className="t-bad";$("msg").textContent="Failed: "+e.code;}
 }
+// ===== Drone camera: the FPV/OTG video receiver plugged into this laptop is a normal webcam (UVC) to the browser.
+// Video stays on this laptop (no internet needed); the choice of camera is remembered.
+let camStream=null;
+const camMsg=t=>{$("camMsg").textContent=t;};
+async function camList(){
+  if(!navigator.mediaDevices)return camMsg("This browser can't open cameras (use Chrome or Edge over https).");
+  const sel=$("camSel"), keep=sel.value||lsGet("camId"), devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput");
+  sel.textContent="";
+  devs.forEach((d,i)=>{const o=el("option",null,d.label||`Camera ${i+1}`);o.value=d.deviceId;sel.append(o);});
+  if(!devs.length){sel.append(el("option",null,"No camera found"));return;}
+  if(devs.some(d=>d.deviceId===keep))sel.value=keep;}
+function camStop(){if(camStream)camStream.getTracks().forEach(t=>t.stop());camStream=null;$("cam").srcObject=null;$("camBtn").textContent="Start";}
+async function camStart(){
+  camStop();
+  try{
+    const id=$("camSel").value;
+    camStream=await navigator.mediaDevices.getUserMedia({audio:false,video:id?{deviceId:{exact:id},width:{ideal:1280},height:{ideal:720}}:true});
+    const tr=camStream.getVideoTracks()[0], st=tr.getSettings();
+    $("cam").srcObject=camStream;$("camBtn").textContent="Stop";
+    if(st.deviceId)lsSet("camId",st.deviceId);
+    tr.onended=()=>{camStop();camMsg("Camera disconnected — check the receiver's USB cable, then Start again.");};
+    await camList();   // names appear once the browser has camera permission
+    camMsg(`Live: ${tr.label||"camera"} · ${st.width||"?"}×${st.height||"?"}`);
+  }catch(e){camStop();camMsg(e.name==="NotAllowedError"?"Camera blocked: allow it in the address bar (camera icon), then Start again."
+    :e.name==="NotReadableError"?"The camera is in use by another app (close it), then Start again.":"Can't open the camera: "+e.name);}}
+$("camBtn").onclick=()=>camStream?camStop():camStart();
+$("camSel").onchange=()=>{lsSet("camId",$("camSel").value);if(camStream)camStart();};
+$("camFull").onclick=()=>{const v=$("cam");(v.requestFullscreen||v.webkitRequestFullscreen||(()=>{})).call(v);};
+if(navigator.mediaDevices){navigator.mediaDevices.addEventListener("devicechange",camList);camList();}
 $("logTok").onclick=async()=>{const v=prompt(`GitHub fine-grained token for ${LOG_REPO} (Contents: read and write). Saved in Firebase for every operator browser. Leave empty to remove it.`);
   if(v===null)return;
   try{await setDoc(doc(db,"config","github"),{token:v.trim(),updatedAt:serverTimestamp()});logMsg=logOk="";}catch(e){logMsg="Can't save the token in Firebase: "+e.code;}render();};
